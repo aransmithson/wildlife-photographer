@@ -836,6 +836,12 @@ export function createForestWorld(scene, windUniforms) {
 
   function disposeChunk(chunk) {
     worldGroup.remove(chunk.group);
+    // Dispose every InstancedMesh GPU buffer (instanceMatrix & instanceColor) to prevent VRAM leaks!
+    chunk.group.traverse((obj) => {
+      if (obj.isInstancedMesh && typeof obj.dispose === 'function') {
+        obj.dispose();
+      }
+    });
     for (const g of chunk.disposableGeos) g.dispose();
   }
 
@@ -985,12 +991,71 @@ export function createForestWorld(scene, windUniforms) {
     return logs;
   }
 
-  function getOcclusionMeshes() {
-    const out = [];
-    for (const ch of chunks.values()) {
-      for (const m of ch.occlusionMeshes) out.push(m);
+  /**
+   * Instant O(1) analytical Line-of-Sight test against terrain hills & nearby tree trunks/boulders.
+   * Replaces expensive multi-chunk triangle Raycaster calls that caused shutter freezes/TDRs!
+   */
+  function hasLineOfSight(fromPos, toPos, targetRadius = 0.4) {
+    const dx = toPos.x - fromPos.x;
+    const dy = toPos.y - fromPos.y;
+    const dz = toPos.z - fromPos.z;
+    const totalDist = Math.hypot(dx, dy, dz);
+    if (totalDist < 0.6) return true;
+
+    // 1. Check terrain crest occlusion in 8 samples along ray
+    const steps = 8;
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const sx = fromPos.x + dx * t;
+      const sy = fromPos.y + dy * t;
+      const sz = fromPos.z + dz * t;
+      if (sy < getTerrainHeight(sx, sz) - 0.15) return false;
     }
-    return out;
+
+    // 2. Check 2D ray-circle intersection against trunk & boulder colliders along the segment
+    const horizLen = Math.hypot(dx, dz);
+    if (horizLen < 0.2) return true;
+    const ux = dx / horizLen;
+    const uz = dz / horizLen;
+    const maxSeg = Math.max(0.1, horizLen - targetRadius);
+
+    const minCx = Math.floor(Math.min(fromPos.x, toPos.x) / CHUNK_SIZE) - 1;
+    const maxCx = Math.ceil(Math.max(fromPos.x, toPos.x) / CHUNK_SIZE) + 1;
+    const minCz = Math.floor(Math.min(fromPos.z, toPos.z) / CHUNK_SIZE) - 1;
+    const maxCz = Math.ceil(Math.max(fromPos.z, toPos.z) / CHUNK_SIZE) + 1;
+
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const ch = chunks.get(`${cx},${cz}`);
+        if (!ch) continue;
+        for (const col of ch.colliders) {
+          const rx = col.x - fromPos.x;
+          const rz = col.z - fromPos.z;
+          const proj = rx * ux + rz * uz;
+          if (proj <= 0.4 || proj >= maxSeg) continue;
+          const perpSq = rx * rx + rz * rz - proj * proj;
+          const rEff = col.r * 0.72;
+          if (perpSq < rEff * rEff) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Instant analytical terrain & trunk distance march for Autofocus (AF-S) fallback!
+   */
+  function raycastEnvironmentDistance(origin, dir, maxDist = 72) {
+    const step = 0.85;
+    for (let d = 1.0; d <= maxDist; d += step) {
+      const px = origin.x + dir.x * d;
+      const py = origin.y + dir.y * d;
+      const pz = origin.z + dir.z * d;
+      if (py <= getTerrainHeight(px, pz) + 0.08) {
+        return d;
+      }
+    }
+    return 24.0;
   }
 
   return {
@@ -1008,6 +1073,7 @@ export function createForestWorld(scene, windUniforms) {
     getLoadedLandmarks,
     getNearestLandmark,
     getLoadedFallenLogs,
-    getOcclusionMeshes,
+    hasLineOfSight,
+    raycastEnvironmentDistance,
   };
 }

@@ -1,6 +1,5 @@
 import './style.css';
 import * as THREE from 'three';
-import { PointerLockControls } from 'three/examples/jsm/controls/PointerLockControls.js';
 import { ForestAudio } from './audio.js';
 import { mountUI } from './ui.js';
 import {
@@ -51,10 +50,9 @@ scene.add(camera);
 const renderer = new THREE.WebGLRenderer({
   antialias: true,
   powerPreference: 'high-performance',
-  preserveDrawingBuffer: true,
 });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -65,9 +63,51 @@ container.appendChild(renderer.domElement);
 const opticsRenderer = new CameraOpticsRenderer(renderer, window.innerWidth, window.innerHeight);
 const cameraSystem = new CameraSystem();
 
-const controls = new PointerLockControls(camera, renderer.domElement);
-controls.minPolarAngle = 0.08;
-controls.maxPolarAngle = Math.PI - 0.08;
+// Custom Clamped Pointer-Lock Look Controller:
+// - Stores explicit yaw/pitch so returning from Review/Scrapbook NEVER snaps the camera
+// - Ignores Windows/Chrome OS cursor-warp movement spikes right after pointer lock acquisition
+// - Scales sensitivity smoothly with optical telephoto zoom!
+let lookYaw = 0;
+let lookPitch = 0;
+let isPointerLocked = false;
+let lockSettleUntil = 0;
+let silentUnlockUntil = 0;
+let contextLost = false;
+
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  contextLost = true;
+  showToast('WebGL context paused — recovering...');
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  contextLost = false;
+  opticsRenderer.resize(window.innerWidth, window.innerHeight);
+  showToast('Graphics restored!');
+});
+
+document.addEventListener('mousemove', (e) => {
+  if (!isPointerLocked || gameState !== 'playing') return;
+  // Ignore synthetic cursor-warp mousemove burst right after pointer lock engages
+  if (performance.now() < lockSettleUntil) return;
+
+  const dx = e.movementX || 0;
+  const dy = e.movementY || 0;
+  // Reject huge single-frame OS warp spikes (>180px)
+  if (Math.abs(dx) > 180 || Math.abs(dy) > 180) return;
+
+  const zoomSens = cameraSystem.isAiming
+    ? THREE.MathUtils.clamp(camera.fov / BASE_EXPLORE_FOV, 0.14, 1.0)
+    : 1.0;
+  const sens = 0.0021 * zoomSens;
+
+  lookYaw -= THREE.MathUtils.clamp(dx, -75, 75) * sens;
+  lookPitch = THREE.MathUtils.clamp(
+    lookPitch - THREE.MathUtils.clamp(dy, -75, 75) * sens,
+    -1.42,
+    1.42
+  );
+  camera.rotation.set(lookPitch, lookYaw, 0, 'YXZ');
+});
 
 // ---------------------------------------------------------------------------
 // Sky Dome, Sun/Moon Lighting, Fireflies & Passing Rain
@@ -135,13 +175,13 @@ scene.add(skyDome);
 
 const sunLight = new THREE.DirectionalLight(0xfff0cc, 3.7);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.mapSize.set(1024, 1024);
 sunLight.shadow.camera.near = 4;
-sunLight.shadow.camera.far = 115;
-sunLight.shadow.camera.left = -32;
-sunLight.shadow.camera.right = 32;
-sunLight.shadow.camera.top = 32;
-sunLight.shadow.camera.bottom = -32;
+sunLight.shadow.camera.far = 96;
+sunLight.shadow.camera.left = -28;
+sunLight.shadow.camera.right = 28;
+sunLight.shadow.camera.top = 28;
+sunLight.shadow.camera.bottom = -28;
 sunLight.shadow.bias = -0.0005;
 sunLight.shadow.normalBias = 0.032;
 scene.add(sunLight);
@@ -350,6 +390,7 @@ wildlife.syncScheduleImmediate(
 // Game State, Scrapbook Data & UI References
 // ---------------------------------------------------------------------------
 let gameState = 'title'; // 'title' | 'playing' | 'review' | 'scrapbook' | 'settings' | 'pause'
+let hasEnteredWoodland = false;
 let settingsReturnState = 'title';
 let savedPhotos = [];
 let pendingShot = null;
@@ -399,6 +440,7 @@ loadAllPhotos().then((list) => {
 });
 
 function setGameState(next) {
+  const prev = gameState;
   gameState = next;
   elTitle.classList.toggle('hidden', next !== 'title');
   elHud.classList.toggle('hidden', next !== 'playing');
@@ -408,19 +450,40 @@ function setGameState(next) {
   elPauseModal.classList.toggle('hidden', next !== 'pause');
 
   if (next !== 'playing') {
+    keys.clear();
     cameraSystem.isAiming = false;
+    cameraSystem.isBracing = false;
     elViewfinder.classList.add('hidden');
+    document.getElementById('explore-reticle').classList.remove('hidden');
+    document.getElementById('explore-hints').classList.remove('hidden');
     if (document.pointerLockElement) {
-      document.exitPointerLock();
+      silentUnlockUntil = performance.now() + 400;
+      try {
+        document.exitPointerLock();
+      } catch {
+        // ignore
+      }
     }
+  } else if (!hasEnteredWoodland || prev === 'title') {
+    hasEnteredWoodland = true;
+    // Entering woodland from title screen: face forward cleanly along the trail
+    lookYaw = 0;
+    lookPitch = -0.04;
+    camera.position.set(0, getTerrainHeight(0, 4) + STAND_EYE_HEIGHT, 4);
+    camera.rotation.set(lookPitch, lookYaw, 0, 'YXZ');
+  } else {
+    // Resuming from Review / Scrapbook / Pause / Settings: strictly preserve exact player look direction!
+    camera.rotation.set(lookPitch, lookYaw, 0, 'YXZ');
   }
 }
 
 function enterPlaying() {
   forestAudio.ensureRunning();
   setGameState('playing');
+  lockSettleUntil = performance.now() + 160;
   try {
-    renderer.domElement.requestPointerLock();
+    const req = renderer.domElement.requestPointerLock?.();
+    if (req && typeof req.catch === 'function') req.catch(() => {});
   } catch {
     // User can click canvas to lock
   }
@@ -452,7 +515,7 @@ function setAiming(aim) {
 }
 
 function triggerAutofocus() {
-  const res = wildlife.computeAutofocusTarget(camera, world.getOcclusionMeshes());
+  const res = wildlife.computeAutofocusTarget(camera);
   cameraSystem.setFocusDistanceDirect(res.distance, true, res.targetName);
   forestAudio.playAutofocusLock(Boolean(res.lockedAnimal));
 }
@@ -489,18 +552,18 @@ function captureAndGradePhoto() {
     time: performance.now() * 0.001,
   };
 
-  // Evaluate photograph BEFORE notifying wildlife startle (so animal pose matches the captured frame!)
+  // Evaluate photograph BEFORE notifying wildlife startle (instant analytical LOS — zero freeze!)
   const evaluation = evaluatePhotograph({
     camera,
     cameraSystem,
     animals: wildlife.animals,
-    occlusionMeshes: world.getOcclusionMeshes(),
+    world,
     timeWindow,
     rainIntensity: rainWeather.state.rainIntensity,
     viewportAspect: window.innerWidth / window.innerHeight,
   });
 
-  const dataUrl = opticsRenderer.capturePhotoDataUrl(scene, camera, opticsOpts, 960);
+  const dataUrl = opticsRenderer.capturePhotoDataUrl(scene, camera, opticsOpts, 800);
 
   // Mechanical shutter click or night flash can startle nearby wildlife!
   wildlife.notifyShutterEvent(camera.position, {
@@ -549,12 +612,11 @@ function openReviewModal(shot) {
   ul.innerHTML = shot.critiques.map((c) => `<li>${c}</li>`).join('');
 }
 
-async function keepPendingShot() {
+function keepPendingShot() {
   if (!pendingShot) return;
   const shot = pendingShot;
   pendingShot = null;
   savedPhotos.unshift(shot);
-  await savePhotoRecord(shot);
   updateSpeciesCounterHUD();
   forestAudio.playScrapbookFlip();
   showToast(
@@ -562,7 +624,10 @@ async function keepPendingShot() {
       ? `★ Logged ${shot.speciesName} (${shot.totalScore}/100) into your Scrapbook!`
       : `Saved ${shot.speciesName} (${shot.stars}★ · ${shot.totalScore}/100) to Scrapbook`
   );
+  // Enter playing SYNCHRONOUSLY inside user gesture so Pointer Lock succeeds cleanly & preserves view!
   enterPlaying();
+  // Persist to IndexedDB asynchronously in the background
+  savePhotoRecord(shot).catch(() => {});
 }
 
 function discardPendingShot() {
@@ -820,7 +885,13 @@ window.addEventListener(
 );
 
 document.addEventListener('pointerlockchange', () => {
-  if (!document.pointerLockElement && gameState === 'playing') {
+  const locked = document.pointerLockElement === renderer.domElement;
+  isPointerLocked = locked;
+  if (locked) {
+    // Guard against Chrome/Windows first-frame cursor-warp jump
+    lockSettleUntil = performance.now() + 140;
+    camera.rotation.set(lookPitch, lookYaw, 0, 'YXZ');
+  } else if (gameState === 'playing' && performance.now() > silentUnlockUntil) {
     setGameState('pause');
   }
 });
@@ -1061,6 +1132,7 @@ let uiTickAccum = 0;
 
 function animate() {
   requestAnimationFrame(animate);
+  if (contextLost) return;
   const dt = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
 
@@ -1172,10 +1244,13 @@ function animate() {
     camera.updateProjectionMatrix();
   }
 
-  if (gameState === 'playing' && cameraSystem.isAiming) {
-    // Subtle organic handheld breathing sway on telephoto lenses
-    camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x + cameraSystem.swayY * dt * 2.2, -1.42, 1.42);
-    camera.rotation.y += cameraSystem.swayX * dt * 2.2;
+  if (gameState === 'playing') {
+    if (cameraSystem.isAiming) {
+      // Subtle organic handheld breathing sway applied cleanly to lookYaw / lookPitch
+      lookPitch = THREE.MathUtils.clamp(lookPitch + cameraSystem.swayY * dt * 1.8, -1.42, 1.42);
+      lookYaw += cameraSystem.swayX * dt * 1.8;
+    }
+    camera.rotation.set(lookPitch, lookYaw, 0, 'YXZ');
   }
 
   // 5. Update Wildlife Stealth, Habitats & Schedules

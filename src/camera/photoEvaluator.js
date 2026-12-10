@@ -5,7 +5,6 @@ import * as THREE from 'three';
 // Evaluates captured photographs across Framing, Focus/DOF, Exposure/ISO,
 // Motion Sharpness, and Artistic Composition/Context (0 - 100 pts, 1 - 5 Stars)
 // ---------------------------------------------------------------------------
-const _raycaster = new THREE.Raycaster();
 const _vCenter = new THREE.Vector3();
 const _vHead = new THREE.Vector3();
 const _vProj = new THREE.Vector3();
@@ -29,7 +28,7 @@ export function evaluatePhotograph({
   camera,
   cameraSystem,
   animals,
-  occlusionMeshes,
+  world,
   timeWindow,
   rainIntensity,
   viewportAspect,
@@ -55,17 +54,14 @@ export function evaluatePhotograph({
     if (!pCenter.inFront) continue;
     if (pCenter.u < 0.03 || pCenter.u > 0.97 || pCenter.v < 0.03 || pCenter.v > 0.97) continue;
 
-    // Occlusion check (cast rays to body center & head against trunks/boulders/terrain)
+    // Instant analytical line-of-sight check against terrain & tree/boulder colliders
     let clearHits = 0;
     for (const pt of [_vCenter, _vHead]) {
-      _toCam.copy(pt).sub(camPos);
-      const d = _toCam.length();
-      _raycaster.set(camPos, _toCam.normalize());
-      _raycaster.far = Math.max(0.2, d - r * 0.9);
-      const hits = _raycaster.intersectObjects(occlusionMeshes, false);
-      if (hits.length === 0) clearHits++;
+      if (!world || world.hasLineOfSight(camPos, pt, r * 0.9)) {
+        clearHits++;
+      }
     }
-    if (clearHits === 0) continue; // completely hidden behind a tree/hill
+    if (clearHits === 0) continue; // hidden behind a trunk or hill
 
     // Estimate angular vertical height of animal inside the 3:2 frame
     const fovRad = THREE.MathUtils.degToRad(camera.fov);

@@ -819,7 +819,7 @@ export class WildlifeManager {
    * Smart Center-Weighted Autofocus (AF-S):
    * Prefers any active animal inside the center AF zone; falls back to terrain/tree raycast distance!
    */
-  computeAutofocusTarget(camera, occlusionMeshes) {
+  computeAutofocusTarget(camera) {
     const camPos = camera.position;
     const camDir = new THREE.Vector3();
     camera.getWorldDirection(camDir);
@@ -836,7 +836,6 @@ export class WildlifeManager {
       if (dist < 0.8 || dist > 78) continue;
       const dot = toPos.dot(camDir) / dist;
       const angDeg = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(dot, -1, 1)));
-      // Animal within center AF reticle cone (scales gently with camera FOV)
       const coneDeg = Math.max(2.6, camera.fov * 0.16);
       if (angDeg <= coneDeg) {
         const score = angDeg * 2.5 + dist * 0.08;
@@ -852,12 +851,8 @@ export class WildlifeManager {
       return { distance: bestDist, targetName: bestAnimal.species.name, lockedAnimal: bestAnimal };
     }
 
-    // Fallback: raycast center of viewfinder against terrain/trees
-    const raycaster = new THREE.Raycaster(camPos, camDir, 0.8, 78);
-    const hits = raycaster.intersectObjects(occlusionMeshes, false);
-    if (hits.length > 0) {
-      return { distance: hits[0].distance, targetName: null, lockedAnimal: null };
-    }
-    return { distance: 25.0, targetName: null, lockedAnimal: null };
+    // Instant analytical terrain distance march (zero triangle-mesh raycast stalls!)
+    const envDist = this.world.raycastEnvironmentDistance(camPos, camDir, 72);
+    return { distance: envDist, targetName: null, lockedAnimal: null };
   }
 }
