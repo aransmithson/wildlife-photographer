@@ -1,7 +1,7 @@
 import './style.css';
 import * as THREE from 'three';
 import { ForestAudio } from './audio.js';
-import { mountUI } from './ui.js';
+import { mountUI, SVG_ICONS } from './ui.js';
 import {
   mulberry32,
   getTerrainHeight,
@@ -391,10 +391,13 @@ wildlife.syncScheduleImmediate(
 // ---------------------------------------------------------------------------
 let gameState = 'title'; // 'title' | 'playing' | 'review' | 'scrapbook' | 'settings' | 'pause'
 let hasEnteredWoodland = false;
+let hasRaisedCameraOnce = false;
 let settingsReturnState = 'title';
+let scrapbookReturnState = 'playing';
 let savedPhotos = [];
 let pendingShot = null;
 let activeAlbumFilter = 'all';
+let albumSpreadIndex = 0;
 let activeLightboxId = null;
 
 const elTitle = document.getElementById('title-screen');
@@ -429,9 +432,27 @@ function getDiscoveredSpeciesMap() {
 
 function updateSpeciesCounterHUD() {
   const bestMap = getDiscoveredSpeciesMap();
-  document.getElementById('hud-species-count').textContent = `${bestMap.size} / ${SPECIES_CATALOG.length} Species`;
+  document.getElementById('hud-species-count').textContent = `${bestMap.size} / ${SPECIES_CATALOG.length}`;
+  const titlePill = document.getElementById('title-species-pill');
+  if (titlePill) titlePill.textContent = `${bestMap.size} / ${SPECIES_CATALOG.length}`;
   document.getElementById('album-count').textContent = String(savedPhotos.length);
   document.getElementById('guide-count').textContent = `${bestMap.size}/${SPECIES_CATALOG.length}`;
+}
+
+function updatePauseSummary() {
+  const bestMap = getDiscoveredSpeciesMap();
+  const tw = TIME_WINDOWS[getTimeWindowFromPhase(envState.dayPhase)];
+  const el = document.getElementById('pause-summary');
+  if (el) {
+    el.textContent = `${tw.label} · ${bestMap.size} / ${SPECIES_CATALOG.length} Species · ${savedPhotos.length} Prints`;
+  }
+}
+
+function cycleTimeOfDay() {
+  const order = ['dawn', 'midday', 'dusk', 'night'];
+  const cur = getTimeWindowFromPhase(envState.dayPhase);
+  const next = order[(order.indexOf(cur) + 1) % order.length];
+  setTimePreset(next);
 }
 
 loadAllPhotos().then((list) => {
@@ -449,6 +470,9 @@ function setGameState(next) {
   elSettingsScreen.classList.toggle('hidden', next !== 'settings');
   elPauseModal.classList.toggle('hidden', next !== 'pause');
 
+  if (next === 'pause') {
+    updatePauseSummary();
+  }
   if (next !== 'playing') {
     keys.clear();
     cameraSystem.isAiming = false;
@@ -503,12 +527,17 @@ function setAiming(aim) {
   if (gameState !== 'playing') return;
   if (cameraSystem.isAiming === aim) return;
   cameraSystem.isAiming = aim;
+  if (aim) {
+    // Always default the mouse-wheel ring cleanly back to Zoom on camera raise!
+    cameraSystem.setActiveDial('zoom');
+    hasRaisedCameraOnce = true;
+    document.getElementById('explore-hints').classList.add('is-faded');
+  }
   elViewfinder.classList.toggle('hidden', !aim);
   document.getElementById('explore-reticle').classList.toggle('hidden', aim);
   document.getElementById('explore-hints').classList.toggle('hidden', aim);
   forestAudio.playDialTick();
 
-  // Trigger quick initial Autofocus when raising camera in AF-S mode!
   if (aim && cameraSystem.focusMode === 'AF-S') {
     triggerAutofocus();
   }
@@ -586,8 +615,42 @@ function captureAndGradePhoto() {
   openReviewModal(pendingShot);
 }
 
+function hashString(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h;
+}
+
+// Deterministic organic Polaroid tilt & mount — NEVER dead straight!
+function getPolaroidStyleVars(id) {
+  const h = hashString(String(id || '0'));
+  const sign = (h & 1) === 0 ? 1 : -1;
+  // Strictly between 1.5° and 5.2° in either direction so no photo ever sits at 0°
+  const mag = 1.5 + (((h >>> 1) % 100) / 100) * 3.7;
+  const tilt = (sign * mag).toFixed(2);
+  const ox = ((((h >>> 8) % 13) - 6)).toFixed(0);
+  const oy = ((((h >>> 13) % 13) - 5)).toFixed(0);
+  const mounts = ['tape-top', 'tape-corners', 'brass-corners'];
+  const mount = mounts[(h >>> 18) % mounts.length];
+  return {
+    style: `--tilt:${tilt}deg;--ox:${ox}px;--oy:${oy}px;`,
+    mount,
+  };
+}
+
 function openReviewModal(shot) {
   setGameState('review');
+  const pol = document.getElementById('review-polaroid');
+  const pStyle = getPolaroidStyleVars(shot.id);
+  pol.dataset.mount = pStyle.mount;
+  pol.setAttribute('style', `--tilt:${(hashString(shot.id) & 1) ? '-2.1deg' : '1.9deg'};`);
+  pol.classList.remove('is-developing');
+  void pol.offsetWidth;
+  pol.classList.add('is-developing');
+
   document.getElementById('review-photo-img').src = shot.dataUrl;
   document.getElementById('review-species-name').textContent = shot.speciesName;
   document.getElementById('review-latin-name').textContent = shot.latinName;
@@ -595,11 +658,22 @@ function openReviewModal(shot) {
   document.getElementById('review-exif-strip').textContent = `${shot.exif.focalLength} · ${shot.exif.aperture} · ${shot.exif.shutter} · ${shot.exif.iso}`;
   document.getElementById('review-grade').textContent = shot.grade;
   document.getElementById('review-total-score').textContent = String(shot.totalScore);
+  const stampEl = document.getElementById('review-stamp-score');
+  stampEl.textContent = String(shot.totalScore);
+  stampEl.classList.toggle('high-grade', shot.totalScore >= 75);
   document.getElementById('review-new-badge').classList.toggle('hidden', !shot.isNewSpecies);
 
   const b = shot.breakdown;
   const setBar = (id, val, max) => {
-    document.getElementById(`bar-${id}`).style.width = `${Math.round((val / max) * 100)}%`;
+    const pct = Math.round((val / max) * 100);
+    const bar = document.getElementById(`bar-${id}`);
+    bar.style.width = `${pct}%`;
+    bar.style.background =
+      pct >= 80
+        ? 'linear-gradient(90deg, #34d399, #f5d88e)'
+        : pct >= 50
+          ? 'linear-gradient(90deg, #b88a34, #f5d88e)'
+          : 'linear-gradient(90deg, #a84832, #d47a57)';
     document.getElementById(`val-${id}`).textContent = `${val}/${max}`;
   };
   setBar('framing', b.framing, 25);
@@ -636,43 +710,68 @@ function discardPendingShot() {
 }
 
 // ---------------------------------------------------------------------------
-// Scrapbook & Species Field Guide Rendering
+// Open Linen Field Scrapbook (Two-Page Crooked Polaroid Spread) & Field Guide
 // ---------------------------------------------------------------------------
+function renderPolaroidCardHtml(p) {
+  const { style, mount } = getPolaroidStyleVars(p.id);
+  return `
+    <article class="polaroid-print clickable" data-id="${p.id}" data-mount="${mount}" style="${style}">
+      <span class="polaroid-fastener f-a" aria-hidden="true"></span>
+      <span class="polaroid-fastener f-b" aria-hidden="true"></span>
+      <div class="polaroid-photo-well">
+        <img src="${p.dataUrl}" alt="${p.speciesName}" loading="lazy" />
+        <div class="polaroid-gloss" aria-hidden="true"></div>
+      </div>
+      <div class="polaroid-chin">
+        <div class="polaroid-chin-left">
+          <span class="hand-title">${p.speciesName}</span>
+          <span class="hand-exif">${p.exif.focalLength} · ${p.exif.aperture} · ${p.exif.shutter}</span>
+        </div>
+        <div class="polaroid-chin-right">
+          <span class="ink-stars">${'★'.repeat(p.stars)}</span>
+          <span class="ink-stamp ${p.totalScore >= 75 ? 'high-grade' : ''}">${p.totalScore}</span>
+        </div>
+      </div>
+    </article>
+  `;
+}
+
 function renderScrapbookAlbum() {
-  const grid = document.getElementById('album-grid');
+  const leftEl = document.getElementById('album-page-left');
+  const rightEl = document.getElementById('album-page-right');
   const filtered = savedPhotos.filter((p) => {
     if (activeAlbumFilter === 'best') return p.stars >= 4;
     if (activeAlbumFilter === 'wildlife') return Boolean(p.speciesId);
     return true;
   });
 
-  document.getElementById('album-stats').textContent = `${filtered.length} of ${savedPhotos.length} prints shown`;
+  const perSpread = 6;
+  const totalSpreads = Math.max(1, Math.ceil(filtered.length / perSpread));
+  albumSpreadIndex = THREE.MathUtils.clamp(albumSpreadIndex, 0, totalSpreads - 1);
+
+  document.getElementById('album-stats').textContent = `${filtered.length} of ${savedPhotos.length} prints mounted`;
+  const pLeftNum = albumSpreadIndex * 2 + 1;
+  document.getElementById('album-page-label').textContent = `Pages ${pLeftNum} – ${pLeftNum + 1} of ${totalSpreads * 2}`;
+  document.getElementById('album-prev-btn').disabled = albumSpreadIndex <= 0;
+  document.getElementById('album-next-btn').disabled = albumSpreadIndex >= totalSpreads - 1;
 
   if (filtered.length === 0) {
-    grid.innerHTML = `<div class="album-empty">No prints here yet. Stalk into the woodland, raise your camera with Right-Click or F, and capture wildlife!</div>`;
+    leftEl.innerHTML = `<div class="album-empty-note">No prints mounted here yet.<br/>Stalk quietly into the mist, aim with Right-Click or F, and stick your first Polaroid in the book.</div>`;
+    rightEl.innerHTML = `<div class="album-empty-note">Waiting for field sightings...</div>`;
     return;
   }
 
-  grid.innerHTML = filtered
-    .map(
-      (p) => `
-      <article class="album-polaroid" data-id="${p.id}">
-        <img src="${p.dataUrl}" alt="${p.speciesName}" loading="lazy" />
-        <div class="album-polaroid-info">
-          <div class="album-polaroid-top">
-            <strong>${p.speciesName}</strong>
-            <span class="star-strip">${'★'.repeat(p.stars)}</span>
-          </div>
-          <div class="album-polaroid-exif">
-            ${p.totalScore}/100 · ${p.exif.focalLength} · ${p.exif.aperture} · ${p.exif.shutter} · ${p.exif.iso}
-          </div>
-        </div>
-      </article>
-    `
-    )
-    .join('');
+  const slice = filtered.slice(albumSpreadIndex * perSpread, (albumSpreadIndex + 1) * perSpread);
+  const leftItems = slice.slice(0, 3);
+  const rightItems = slice.slice(3, 6);
 
-  grid.querySelectorAll('.album-polaroid').forEach((card) => {
+  leftEl.innerHTML = leftItems.map(renderPolaroidCardHtml).join('');
+  rightEl.innerHTML =
+    rightItems.length > 0
+      ? rightItems.map(renderPolaroidCardHtml).join('')
+      : `<div class="album-empty-note">Room for more woodland prints...</div>`;
+
+  document.querySelectorAll('#scrapbook-album-view .polaroid-print').forEach((card) => {
     card.addEventListener('click', () => openLightbox(card.dataset.id));
   });
 }
@@ -685,36 +784,62 @@ function renderSpeciesGuide() {
   grid.innerHTML = SPECIES_CATALOG.map((sp) => {
     const best = bestMap.get(sp.id);
     const activeNow = sp.activeTimes.includes(currentTW) || (sp.rainBonus && rainWeather.state.wetness > 0.22);
+    const pStyle = getPolaroidStyleVars(sp.id);
     return `
-      <div class="guide-card ${best ? 'discovered' : ''}">
-        <div class="guide-thumb">
-          ${
-            best
-              ? `<img src="${best.dataUrl}" alt="${sp.name}" />`
-              : `<span>Not yet photographed</span>`
-          }
+      <div class="guide-entry ${best ? 'discovered' : ''}">
+        ${
+          best
+            ? `<div class="polaroid-print guide-mini-polaroid clickable" data-photo-id="${best.id}" data-mount="${pStyle.mount}" style="${pStyle.style}">
+                 <span class="polaroid-fastener f-a" aria-hidden="true"></span>
+                 <span class="polaroid-fastener f-b" aria-hidden="true"></span>
+                 <div class="polaroid-photo-well">
+                   <img src="${best.dataUrl}" alt="${sp.name}" loading="lazy" />
+                   <div class="polaroid-gloss" aria-hidden="true"></div>
+                 </div>
+                 <div class="polaroid-chin">
+                   <span class="ink-stars">${'★'.repeat(best.stars)}</span>
+                   <span class="ink-stamp ${best.totalScore >= 75 ? 'high-grade' : ''}">${best.totalScore}</span>
+                 </div>
+               </div>`
+            : `<div class="guide-slot-empty" style="${pStyle.style}">
+                 <span>Awaiting</span>
+                 <span>Field Print</span>
+               </div>`
+        }
+        <div>
+          <div class="guide-entry-head">
+            <h4>${sp.name}</h4>
+            <span class="paper-rarity">${sp.rarity}</span>
+          </div>
+          <div class="guide-latin">${sp.latin}</div>
+          <div class="guide-clues">
+            <span class="guide-clue">${SVG_ICONS.pine} ${sp.habitatText}</span>
+            <span class="guide-clue ${activeNow ? 'is-active' : ''}">${SVG_ICONS.clock} ${sp.activeText}${activeNow ? ' · Active Now' : ''}</span>
+          </div>
+          <p class="guide-tip-ink">${sp.tip}</p>
         </div>
-        <div class="guide-card-head">
-          <h4>${sp.name}</h4>
-          <span class="rarity-tag">${sp.rarity}${best ? ` · ${best.totalScore}/100 ★${best.stars}` : ''}</span>
-        </div>
-        <div class="guide-tags">
-          <span class="guide-tag">🌲 ${sp.habitatText}</span>
-          <span class="guide-tag">🕒 ${sp.activeText}${activeNow ? ' · Active Now' : ''}</span>
-        </div>
-        <p class="guide-tip">${sp.tip}</p>
       </div>
     `;
   }).join('');
+
+  grid.querySelectorAll('.guide-mini-polaroid').forEach((el) => {
+    el.addEventListener('click', () => openLightbox(el.dataset.photoId));
+  });
 }
 
-function openScrapbook(defaultTab = 'album') {
+function openScrapbook(defaultTab = 'album', returnTo = null) {
+  scrapbookReturnState = returnTo || (gameState === 'title' || gameState === 'pause' ? gameState : 'playing');
   forestAudio.playScrapbookFlip();
   setGameState('scrapbook');
   updateSpeciesCounterHUD();
   renderScrapbookAlbum();
   renderSpeciesGuide();
   switchScrapbookTab(defaultTab);
+}
+
+function closeScrapbook() {
+  if (scrapbookReturnState === 'playing') enterPlaying();
+  else setGameState(scrapbookReturnState);
 }
 
 function switchScrapbookTab(tab) {
@@ -743,36 +868,48 @@ function openLightbox(photoId) {
 // Input & Event Listeners
 // ---------------------------------------------------------------------------
 document.getElementById('start-game-btn').addEventListener('click', enterPlaying);
-document.getElementById('title-scrapbook-btn').addEventListener('click', () => openScrapbook('album'));
+document.getElementById('title-scrapbook-btn').addEventListener('click', () => openScrapbook('album', 'title'));
 document.getElementById('title-settings-btn').addEventListener('click', () => {
   settingsReturnState = 'title';
   setGameState('settings');
 });
 
-document.getElementById('hud-scrapbook-btn').addEventListener('click', () => openScrapbook('album'));
+document.getElementById('hud-scrapbook-btn').addEventListener('click', () => openScrapbook('album', 'playing'));
+document.getElementById('hud-time-btn').addEventListener('click', cycleTimeOfDay);
 document.getElementById('hud-settings-btn').addEventListener('click', () => {
   settingsReturnState = 'playing';
   setGameState('settings');
 });
 document.getElementById('sound-toggle-btn').addEventListener('click', () => {
   const on = forestAudio.toggleMute();
-  document.getElementById('sound-toggle-btn').textContent = on ? '🔊' : '🔇';
+  document.getElementById('sound-toggle-btn').innerHTML = on ? SVG_ICONS.soundOn : SVG_ICONS.soundOff;
   document.getElementById('settings-sound-toggle').textContent = on ? 'On' : 'Muted';
 });
 
 document.getElementById('review-keep-btn').addEventListener('click', keepPendingShot);
 document.getElementById('review-discard-btn').addEventListener('click', discardPendingShot);
 
-document.getElementById('close-scrapbook-btn').addEventListener('click', () => {
-  enterPlaying();
-});
+document.getElementById('close-scrapbook-btn').addEventListener('click', closeScrapbook);
 document.getElementById('tab-album-btn').addEventListener('click', () => switchScrapbookTab('album'));
 document.getElementById('tab-guide-btn').addEventListener('click', () => switchScrapbookTab('guide'));
+document.getElementById('album-prev-btn').addEventListener('click', () => {
+  if (albumSpreadIndex > 0) {
+    albumSpreadIndex--;
+    forestAudio.playScrapbookFlip();
+    renderScrapbookAlbum();
+  }
+});
+document.getElementById('album-next-btn').addEventListener('click', () => {
+  albumSpreadIndex++;
+  forestAudio.playScrapbookFlip();
+  renderScrapbookAlbum();
+});
 
-document.querySelectorAll('.filter-chip').forEach((btn) => {
+document.querySelectorAll('.paper-filter').forEach((btn) => {
   btn.addEventListener('click', () => {
     activeAlbumFilter = btn.dataset.filter;
-    document.querySelectorAll('.filter-chip').forEach((c) => c.classList.toggle('active', c === btn));
+    albumSpreadIndex = 0;
+    document.querySelectorAll('.paper-filter').forEach((c) => c.classList.toggle('active', c === btn));
     renderScrapbookAlbum();
   });
 });
@@ -833,15 +970,23 @@ document.getElementById('sound-volume').addEventListener('input', (e) => {
   forestAudio.setVolume(v);
   document.getElementById('sound-volume-val').textContent = `${Math.round(v * 100)}%`;
 });
+document.getElementById('settings-peaking-toggle').addEventListener('click', (e) => {
+  cameraSystem.focusPeaking = !cameraSystem.focusPeaking;
+  e.target.textContent = cameraSystem.focusPeaking ? 'On' : 'Off';
+});
+document.getElementById('settings-grid-toggle').addEventListener('click', (e) => {
+  cameraSystem.gridEnabled = !cameraSystem.gridEnabled;
+  e.target.textContent = cameraSystem.gridEnabled ? 'On' : 'Off';
+});
 document.getElementById('settings-sound-toggle').addEventListener('click', () => {
   const on = forestAudio.toggleMute();
-  document.getElementById('sound-toggle-btn').textContent = on ? '🔊' : '🔇';
+  document.getElementById('sound-toggle-btn').innerHTML = on ? SVG_ICONS.soundOn : SVG_ICONS.soundOff;
   document.getElementById('settings-sound-toggle').textContent = on ? 'On' : 'Muted';
 });
 
 // Pause Buttons
 document.getElementById('resume-btn').addEventListener('click', enterPlaying);
-document.getElementById('pause-scrapbook-btn').addEventListener('click', () => openScrapbook('album'));
+document.getElementById('pause-scrapbook-btn').addEventListener('click', () => openScrapbook('album', 'pause'));
 document.getElementById('pause-settings-btn').addEventListener('click', () => {
   settingsReturnState = 'pause';
   setGameState('settings');
@@ -878,7 +1023,7 @@ window.addEventListener(
     if (gameState !== 'playing' || !cameraSystem.isAiming) return;
     e.preventDefault();
     const dir = e.deltaY < 0 ? 1 : -1;
-    cameraSystem.adjustZoom(dir);
+    cameraSystem.adjustActiveDial(dir);
     forestAudio.playDialTick();
   },
   { passive: false }
@@ -916,9 +1061,23 @@ window.addEventListener('keydown', (e) => {
       if (!elLightboxModal.classList.contains('hidden')) {
         elLightboxModal.classList.add('hidden');
       } else {
-        enterPlaying();
+        closeScrapbook();
       }
+    } else if (code === 'ArrowLeft' && !document.getElementById('album-prev-btn').disabled) {
+      albumSpreadIndex--;
+      forestAudio.playScrapbookFlip();
+      renderScrapbookAlbum();
+    } else if (code === 'ArrowRight' && !document.getElementById('album-next-btn').disabled) {
+      albumSpreadIndex++;
+      forestAudio.playScrapbookFlip();
+      renderScrapbookAlbum();
     }
+    return;
+  }
+
+  if (gameState === 'settings' && code === 'Escape') {
+    if (settingsReturnState === 'playing') enterPlaying();
+    else setGameState(settingsReturnState);
     return;
   }
 
@@ -930,7 +1089,7 @@ window.addEventListener('keydown', (e) => {
   if (gameState !== 'playing') return;
   keys.add(code);
 
-  // Posture controls
+  // Posture & Utility Controls
   if (code === 'KeyC') {
     posture = posture === 'crouch' ? 'stand' : 'crouch';
   } else if (code === 'KeyZ') {
@@ -938,78 +1097,94 @@ window.addEventListener('keydown', (e) => {
   } else if (code === 'KeyF') {
     setAiming(!cameraSystem.isAiming);
   } else if (code === 'KeyB') {
-    openScrapbook('album');
+    openScrapbook('album', 'playing');
+  } else if (code === 'KeyT') {
+    cycleTimeOfDay();
   } else if (code === 'KeyM') {
     const on = forestAudio.toggleMute();
-    document.getElementById('sound-toggle-btn').textContent = on ? '🔊' : '🔇';
-  } else if (code === 'Digit1') {
-    setTimePreset('dawn');
-  } else if (code === 'Digit2') {
-    setTimePreset('midday');
-  } else if (code === 'Digit3') {
-    setTimePreset('dusk');
-  } else if (code === 'Digit4') {
-    setTimePreset('night');
+    document.getElementById('sound-toggle-btn').innerHTML = on ? SVG_ICONS.soundOn : SVG_ICONS.soundOff;
+    document.getElementById('settings-sound-toggle').textContent = on ? 'On' : 'Muted';
   }
 
-  // Camera Viewfinder Controls
+  // Simplified 1-Wheel + Left-Hand Ring Viewfinder Controls
   if (cameraSystem.isAiming) {
-    if (code === 'ArrowUp') {
+    if (code === 'Digit1') {
+      cameraSystem.setActiveDial('zoom');
+      forestAudio.playDialTick();
+    } else if (code === 'Digit2') {
+      cameraSystem.setActiveDial('aperture');
+      forestAudio.playDialTick();
+    } else if (code === 'Digit3') {
+      cameraSystem.setActiveDial('shutter');
+      forestAudio.playDialTick();
+    } else if (code === 'Digit4') {
+      cameraSystem.setActiveDial('focus');
+      forestAudio.playDialTick();
+    } else if (code === 'Digit5' && cameraSystem.mode === 'M') {
+      cameraSystem.setActiveDial('iso');
+      forestAudio.playDialTick();
+    } else if (code === 'Tab') {
       e.preventDefault();
-      cameraSystem.stepAperture(-1); // wider aperture (smaller f-number, shallower DOF)
+      cameraSystem.cycleActiveDial(1);
+      forestAudio.playDialTick();
+    } else if (code === 'KeyQ') {
+      cameraSystem.adjustActiveDial(-1);
+      forestAudio.playDialTick();
+    } else if (code === 'KeyE') {
+      cameraSystem.adjustActiveDial(1);
+      forestAudio.playDialTick();
+    } else if (code === 'ArrowUp') {
+      e.preventDefault();
+      cameraSystem.stepAperture(-1);
       forestAudio.playDialTick();
     } else if (code === 'ArrowDown') {
       e.preventDefault();
-      cameraSystem.stepAperture(1); // narrower aperture (larger f-number, deeper DOF)
+      cameraSystem.stepAperture(1);
       forestAudio.playDialTick();
     } else if (code === 'ArrowRight') {
       e.preventDefault();
-      cameraSystem.stepShutter(1); // faster shutter
+      cameraSystem.stepShutter(1);
       forestAudio.playDialTick();
     } else if (code === 'ArrowLeft') {
       e.preventDefault();
-      cameraSystem.stepShutter(-1); // slower shutter
-      forestAudio.playDialTick();
-    } else if (code === 'Equal' || code === 'NumpadAdd') {
-      cameraSystem.stepISO(1);
-      forestAudio.playDialTick();
-    } else if (code === 'Minus' || code === 'NumpadSubtract') {
-      cameraSystem.stepISO(-1);
-      forestAudio.playDialTick();
-    } else if (code === 'BracketRight') {
-      cameraSystem.adjustZoom(1);
-      forestAudio.playDialTick();
-    } else if (code === 'BracketLeft') {
-      cameraSystem.adjustZoom(-1);
+      cameraSystem.stepShutter(-1);
       forestAudio.playDialTick();
     } else if (code === 'KeyR') {
-      cameraSystem.focusMode = 'AF-S';
       triggerAutofocus();
     } else if (code === 'KeyV') {
       const m = cameraSystem.toggleMode();
       forestAudio.playDialTick();
-      showToast(m === 'A' ? 'Camera Mode: Aperture Priority (A)' : 'Camera Mode: Full Manual (M)');
+      showToast(m === 'AUTO' ? 'Camera Mode: Smart Auto-ISO' : 'Camera Mode: Pro Manual (ISO, Silent X, Flash L)');
     } else if (code === 'KeyX') {
       cameraSystem.silentShutter = !cameraSystem.silentShutter;
       forestAudio.playDialTick();
-      showToast(cameraSystem.silentShutter ? 'Silent Electronic Shutter ON (Stealthy)' : 'Mechanical DSLR Shutter ON');
+      showToast(cameraSystem.silentShutter ? 'Silent Electronic Shutter ON' : 'Mechanical Shutter ON');
     } else if (code === 'KeyL') {
       cameraSystem.flashEnabled = !cameraSystem.flashEnabled;
       forestAudio.playDialTick();
-      showToast(cameraSystem.flashEnabled ? '⚡ Night Flash ON (Warning: spooks wildlife!)' : 'Flash OFF');
+      showToast(cameraSystem.flashEnabled ? 'Night Flash ON (startles nearby wildlife)' : 'Flash OFF');
     } else if (code === 'KeyP') {
       cameraSystem.focusPeaking = !cameraSystem.focusPeaking;
+      document.getElementById('settings-peaking-toggle').textContent = cameraSystem.focusPeaking ? 'On' : 'Off';
       forestAudio.playDialTick();
     } else if (code === 'KeyG') {
       cameraSystem.gridEnabled = !cameraSystem.gridEnabled;
+      document.getElementById('settings-grid-toggle').textContent = cameraSystem.gridEnabled ? 'On' : 'Off';
       forestAudio.playDialTick();
     } else if (code === 'Space') {
       e.preventDefault();
       captureAndGradePhoto();
     }
-  } else if (code === 'Space' && isGrounded && posture === 'stand') {
-    verticalVel = 5.2;
-    isGrounded = false;
+  } else {
+    // Outside viewfinder: 1-4 also still work as quick time-of-day shortcuts!
+    if (code === 'Digit1') setTimePreset('dawn');
+    else if (code === 'Digit2') setTimePreset('midday');
+    else if (code === 'Digit3') setTimePreset('dusk');
+    else if (code === 'Digit4') setTimePreset('night');
+    else if (code === 'Space' && isGrounded && posture === 'stand') {
+      verticalVel = 5.2;
+      isGrounded = false;
+    }
   }
 });
 
@@ -1027,23 +1202,21 @@ window.addEventListener('resize', () => {
 // ---------------------------------------------------------------------------
 // Live HUD & Viewfinder UI Sync
 // ---------------------------------------------------------------------------
-function updateHUDandViewfinder(stealthInfo, timeWindow) {
+function updateHUDandViewfinder(stealthInfo, timeWindow, playerSpeed = 0) {
   const tw = TIME_WINDOWS[timeWindow];
-  document.getElementById('hud-time-icon').textContent = tw.icon;
+  document.getElementById('hud-time-icon').innerHTML = SVG_ICONS[timeWindow] || SVG_ICONS.dawn;
   document.getElementById('hud-time-text').textContent = `${tw.label} · ${formatWoodlandClock(envState.dayPhase)}`;
 
   const nl = world.getNearestLandmark(camera.position.x, camera.position.z);
   const hab = getHabitatAt(camera.position.x, camera.position.z, nl);
   document.getElementById('hud-habitat-text').textContent = HABITAT_LABELS[hab] || 'Woodland';
 
-  // Wind arrow relative to player's facing direction
   const fwd = new THREE.Vector3();
   camera.getWorldDirection(fwd);
   const playerYaw = Math.atan2(fwd.x, fwd.z);
   const relWindDeg = THREE.MathUtils.radToDeg(stealthInfo.windAngle - playerYaw);
   document.getElementById('hud-wind-arrow').style.transform = `rotate(${Math.round(relWindDeg)}deg)`;
 
-  // Posture & cover badges
   const pBadge = document.getElementById('hud-posture-badge');
   pBadge.textContent = posture === 'prone' ? 'Prone Crawl' : posture === 'crouch' ? 'Crouching' : 'Standing';
   pBadge.className = `posture-chip ${posture}`;
@@ -1051,13 +1224,15 @@ function updateHUDandViewfinder(stealthInfo, timeWindow) {
   const coverActive = posture !== 'stand' && stealthInfo.fernCover > 0.25;
   document.getElementById('hud-cover-badge').classList.toggle('hidden', !coverActive);
 
-  // Noise meter
+  // Quietly dim stealth panel when standing still and no animals are alerted
+  const isCalm = posture === 'stand' && playerSpeed < 0.2 && stealthInfo.maxAlertness < 0.25;
+  document.getElementById('hud-stealth-panel').classList.toggle('is-calm', isCalm);
+
   const nFill = document.getElementById('hud-noise-fill');
   nFill.style.width = `${Math.round(stealthInfo.noiseLevel * 100)}%`;
   nFill.style.background =
-    stealthInfo.noiseLevel > 0.65 ? '#ef4444' : stealthInfo.noiseLevel > 0.35 ? '#f59e0b' : '#4ade80';
+    stealthInfo.noiseLevel > 0.65 ? '#ef4444' : stealthInfo.noiseLevel > 0.35 ? '#f59e0b' : '#34d399';
 
-  // Wildlife Alertness Banner
   const alertEl = document.getElementById('hud-alert-banner');
   if (stealthInfo.maxAlertness > 0.38 && stealthInfo.alertSpeciesName) {
     alertEl.classList.remove('hidden');
@@ -1069,17 +1244,19 @@ function updateHUDandViewfinder(stealthInfo, timeWindow) {
     alertEl.classList.add('hidden');
   }
 
-  // Viewfinder telemetry
   if (!cameraSystem.isAiming) return;
 
   document.getElementById('vf-thirds-grid').classList.toggle('hidden', !cameraSystem.gridEnabled);
-  document.getElementById('vf-mode-pill').textContent =
-    cameraSystem.mode === 'A' ? 'A · APERTURE PRIORITY' : 'M · FULL MANUAL';
+  document.getElementById('vf-mode-pill').textContent = cameraSystem.mode === 'AUTO' ? 'AUTO-ISO' : 'PRO MANUAL';
   document.getElementById('vf-focusmode-pill').textContent = cameraSystem.focusMode;
-  document.getElementById('vf-shuttertype-pill').textContent = cameraSystem.silentShutter ? 'SILENT' : 'MECH';
-  document.getElementById('vf-shuttertype-pill').classList.toggle('active', cameraSystem.silentShutter);
+  document.getElementById('vf-shuttertype-pill').classList.toggle('hidden', !cameraSystem.silentShutter);
   document.getElementById('vf-flash-pill').classList.toggle('hidden', !cameraSystem.flashEnabled);
-  document.getElementById('vf-peak-pill').classList.toggle('active', cameraSystem.focusPeaking);
+
+  document.getElementById('vf-dial-iso').classList.toggle('hidden', cameraSystem.mode !== 'M');
+  document.getElementById('vf-pro-hints').classList.toggle('hidden', cameraSystem.mode !== 'M');
+  document.querySelectorAll('.vf-dial').forEach((d) => {
+    d.classList.toggle('active', d.dataset.dial === cameraSystem.activeDial);
+  });
 
   document.getElementById('vf-val-zoom').textContent = `${Math.round(cameraSystem.focalLength)}mm`;
   document.getElementById('vf-val-aperture').textContent = `f/${cameraSystem.fStop}`;
@@ -1087,17 +1264,21 @@ function updateHUDandViewfinder(stealthInfo, timeWindow) {
   document.getElementById('vf-val-iso').textContent = String(cameraSystem.iso);
   document.getElementById('vf-val-focus').textContent = `${cameraSystem.focusDistance.toFixed(1)}m`;
 
-  // Exposure Meter Needle (-3 .. +3 EV)
-  const evNorm = THREE.MathUtils.clamp((cameraSystem.exposureDeltaEV + 3) / 6, 0, 1);
-  document.getElementById('vf-meter-needle').style.left = `${(evNorm * 100).toFixed(1)}%`;
+  // Segmented Leica LED Exposure Meter (-2.5 .. +2.5 EV)
+  const evNorm = THREE.MathUtils.clamp((cameraSystem.exposureDeltaEV + 2.5) / 5.0, 0, 1);
+  const needle = document.getElementById('vf-meter-needle');
+  needle.style.left = `${(evNorm * 100).toFixed(1)}%`;
+  const absEv = Math.abs(cameraSystem.exposureDeltaEV);
+  needle.style.background = absEv <= 0.55 ? '#34d399' : absEv <= 1.3 ? '#f5d88e' : '#ef4444';
   const evSign = cameraSystem.exposureDeltaEV >= 0 ? '+' : '';
-  document.getElementById('vf-ev-val').textContent = `${evSign}${cameraSystem.exposureDeltaEV.toFixed(1)} EV`;
+  document.getElementById('vf-ev-val').textContent = `${evSign}${cameraSystem.exposureDeltaEV.toFixed(1)} EV · ISO ${cameraSystem.iso}`;
 
-  // Brace bar & slow shutter warning
+  // Show steady brace bar only while actively bracing or recovering stamina
+  const showBrace = cameraSystem.isBracing || cameraSystem.breathStamina < 0.98;
+  document.getElementById('vf-brace-wrap').classList.toggle('hidden', !showBrace);
   document.getElementById('vf-brace-fill').style.width = `${Math.round(cameraSystem.breathStamina * 100)}%`;
   document.getElementById('vf-shake-warn').classList.toggle('hidden', cameraSystem.currentShakeLevel < 0.45);
 
-  // AF Box state
   const afBox = document.getElementById('vf-af-box');
   afBox.classList.toggle('locked', cameraSystem.afState === 'locked');
   document.getElementById('vf-af-label').textContent =
@@ -1105,7 +1286,6 @@ function updateHUDandViewfinder(stealthInfo, timeWindow) {
       ? `LOCKED · ${cameraSystem.afTargetName} (${cameraSystem.focusDistance.toFixed(1)}m)`
       : '';
 
-  // DOF Rail (logarithmic scale 0.8m .. 75m)
   const dof = cameraSystem.getDofMetrics();
   const toRailPct = (m) => {
     const clamped = THREE.MathUtils.clamp(m, 0.8, 75);
@@ -1147,10 +1327,8 @@ function animate() {
   windUniforms.uWindStrength.value = envState.windBase + rainWeather.state.rainIntensity * 0.55;
   skyUniforms.uTime.value = elapsed;
 
-  // 2. Manual Focus Ring Hold (Q / E while aiming)
+  // 2. Brace Hold (Shift while aiming)
   if (gameState === 'playing' && cameraSystem.isAiming) {
-    if (keys.has('KeyQ')) cameraSystem.adjustFocus(-dt * 4.5);
-    if (keys.has('KeyE')) cameraSystem.adjustFocus(dt * 4.5);
     cameraSystem.isBracing = keys.has('ShiftLeft') || keys.has('ShiftRight');
   } else {
     cameraSystem.isBracing = false;
@@ -1221,11 +1399,16 @@ function animate() {
 
     world.updateForestChunks(camera.position.x, camera.position.z, false);
   } else if (gameState === 'title') {
-    // Gentle scenic camera drift on the title screen
-    camera.position.x = Math.sin(elapsed * 0.08) * 3.5;
-    camera.position.z = 5 + Math.cos(elapsed * 0.07) * 2.5;
-    camera.position.y = getTerrainHeight(camera.position.x, camera.position.z) + 2.1;
-    camera.lookAt(Math.sin(elapsed * 0.05) * 8, camera.position.y - 0.4, -18);
+    // Intimate cinema camera drift through misty woodland shafts (shifted slightly right of editorial text)
+    camera.position.x = Math.sin(elapsed * 0.07) * 3.2;
+    camera.position.z = 5.2 + Math.cos(elapsed * 0.06) * 2.2;
+    camera.position.y = getTerrainHeight(camera.position.x, camera.position.z) + 1.55;
+    camera.lookAt(Math.sin(elapsed * 0.05) * 6 + 3.0, camera.position.y - 0.2, -16);
+    const stampEl = document.getElementById('title-film-stamp');
+    if (stampEl) {
+      const nextStamp = `35MM · f/2.8 · ${TIME_WINDOWS[timeWindow].label.toUpperCase()} LIGHT`;
+      if (stampEl.textContent !== nextStamp) stampEl.textContent = nextStamp;
+    }
   }
 
   // 4. Camera Optics Update & Smooth FOV Zoom + Telephoto Sway
@@ -1310,22 +1493,24 @@ function animate() {
   if (uiTickAccum >= 0.065) {
     uiTickAccum = 0;
     if (gameState === 'playing') {
-      updateHUDandViewfinder(stealthInfo, timeWindow);
+      updateHUDandViewfinder(stealthInfo, timeWindow, playerSpeed);
     }
   }
 
-  // 8. Render Scene (Chiaroscuro HDR Post-Process always active; full Bokeh/EV/Grain engaged while aiming!)
+  // 8. Render Scene (Gentle cinema shallow DOF on Title Screen; full Optics in Viewfinder!)
   const dof = cameraSystem.getDofMetrics();
+  const isTitleCinema = gameState === 'title';
+  const isAimingNow = cameraSystem.isAiming && gameState === 'playing';
   opticsRenderer.render(scene, camera, {
-    active: cameraSystem.isAiming && gameState === 'playing',
-    focusDist: cameraSystem.focusDistance,
-    bokehRadius: dof.bokehFactor,
-    exposureEV: cameraSystem.exposureDeltaEV,
-    isoGrain: cameraSystem.getIsoGrain(),
-    motionBlur: cameraSystem.currentShakeLevel,
-    vignette: THREE.MathUtils.lerp(0.38, 0.16, (cameraSystem.fStop - 1.4) / 20),
-    focusPeaking: cameraSystem.focusPeaking,
-    flash: cameraSystem.strobeIntensity,
+    active: isAimingNow || isTitleCinema,
+    focusDist: isTitleCinema ? 15.0 : cameraSystem.focusDistance,
+    bokehRadius: isTitleCinema ? 0.34 : dof.bokehFactor,
+    exposureEV: isTitleCinema ? 0.0 : cameraSystem.exposureDeltaEV,
+    isoGrain: isTitleCinema ? 0.01 : cameraSystem.getIsoGrain(),
+    motionBlur: isTitleCinema ? 0.0 : cameraSystem.currentShakeLevel,
+    vignette: isTitleCinema ? 0.28 : THREE.MathUtils.lerp(0.38, 0.16, (cameraSystem.fStop - 1.4) / 20),
+    focusPeaking: isAimingNow && cameraSystem.focusPeaking,
+    flash: isAimingNow ? cameraSystem.strobeIntensity : 0,
     nightMix: envState.nightMix,
     time: elapsed,
   });

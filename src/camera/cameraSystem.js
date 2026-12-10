@@ -1,32 +1,40 @@
 import * as THREE from 'three';
 
 // ---------------------------------------------------------------------------
-// DSLR / Mirrorless Camera Optics System
-// Real Exposure Triangle (Aperture, Shutter Speed, ISO), Optical Zoom (Focal Length),
-// Thin-Lens Depth of Field, Autofocus / Manual Focus, Handheld Telephoto Sway & Brace
+// Simplified DSLR / Mirrorless Camera Optics System
+// - 4 Core Tactile Rings controlled by ONE Universal Mouse Wheel (or Q / E):
+//     1: ZOOM (28mm - 400mm)
+//     2: APERTURE / DOF (f/1.4 - f/22)
+//     3: SHUTTER SPEED (1/2s - 1/4000s)
+//     4: MANUAL FOCUS (0.8m - 75m, or tap R / Middle-Click for AF)
+// - Smart AUTO-ISO default: freely tune Aperture & Shutter without accidental pitch-black frames!
+// - Optional Pro Manual (V): unlocks [5] ISO + Silent Shutter (X) + Night Flash (L)
 // ---------------------------------------------------------------------------
 export const F_STOPS = [1.4, 1.8, 2.0, 2.8, 4.0, 5.6, 8.0, 11, 16, 22];
 export const SHUTTER_DENOMS = [4000, 2000, 1000, 500, 250, 125, 60, 30, 15, 8, 4, 2]; // 1/N seconds
 export const ISO_VALUES = [100, 200, 400, 800, 1600, 3200, 6400, 12800];
-export const FOCAL_PRESETS = [28, 35, 50, 85, 135, 200, 300, 400];
+
+export const DIAL_KEYS_AUTO = ['zoom', 'aperture', 'shutter', 'focus'];
+export const DIAL_KEYS_PRO = ['zoom', 'aperture', 'shutter', 'focus', 'iso'];
 
 export class CameraSystem {
   constructor() {
     this.isAiming = false;
-    this.mode = 'A'; // 'A' = Aperture Priority (auto-balances shutter/ISO), 'M' = Full Manual
+    this.mode = 'AUTO'; // 'AUTO' = Smart Auto-ISO (freely adjust Aperture & Shutter!), 'M' = Pro Manual
+    this.activeDial = 'zoom'; // 'zoom' | 'aperture' | 'shutter' | 'focus' | 'iso'
 
-    this.focalLength = 85; // mm (28mm .. 400mm)
+    this.focalLength = 85;
     this.targetFocalLength = 85;
     this.apertureIndex = 3; // f/2.8
     this.shutterIndex = 3; // 1/500s
     this.isoIndex = 2; // ISO 400
 
-    this.focusDistance = 12.0; // meters (0.8 .. 80)
+    this.focusDistance = 12.0;
     this.targetFocusDistance = 12.0;
     this.focusMode = 'AF-S'; // 'AF-S' | 'MF'
-    this.dofStrength = 1.0; // 0.0 .. 1.6 visual DOF intensity slider
+    this.dofStrength = 1.0;
 
-    // Helpful wildlife photography toggles
+    // Helpful photography assists
     this.gridEnabled = true;
     this.focusPeaking = true;
     this.silentShutter = false;
@@ -34,20 +42,19 @@ export class CameraSystem {
 
     // Handheld sway & breath-bracing
     this.isBracing = false;
-    this.breathStamina = 1.0; // 0..1
+    this.breathStamina = 1.0;
     this.swayPhase = 0;
     this.swayX = 0;
     this.swayY = 0;
-    this.currentShakeLevel = 0; // angular motion per frame
+    this.currentShakeLevel = 0;
 
     // Live metering state
     this.sceneEV = 12.0;
     this.exposureDeltaEV = 0.0;
-    this.afState = 'idle'; // 'idle' | 'locking' | 'locked' | 'missed'
+    this.afState = 'idle'; // 'idle' | 'locked'
     this.afLockTimer = 0;
     this.afTargetName = null;
 
-    // Shutter visual flash / cooldown
     this.shutterCooldown = 0;
     this.shutterFlash = 0;
     this.strobeIntensity = 0;
@@ -69,11 +76,52 @@ export class CameraSystem {
     return ISO_VALUES[this.isoIndex];
   }
 
+  get availableDials() {
+    return this.mode === 'M' ? DIAL_KEYS_PRO : DIAL_KEYS_AUTO;
+  }
+
   get fovForFocalLength() {
-    // 35mm full-frame vertical FOV (24mm sensor height), scaled slightly for comfortable 16:9 game framing
     const sensorH = 26.5;
     const rad = 2 * Math.atan(sensorH / (2 * this.focalLength));
     return THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(rad), 4.2, 54);
+  }
+
+  setActiveDial(dialName) {
+    if (!this.availableDials.includes(dialName)) return;
+    this.activeDial = dialName;
+  }
+
+  cycleActiveDial(dir = 1) {
+    const list = this.availableDials;
+    const idx = list.indexOf(this.activeDial);
+    const nextIdx = (idx + dir + list.length) % list.length;
+    this.activeDial = list[nextIdx];
+    return this.activeDial;
+  }
+
+  /**
+   * Adjusts whichever lens ring is currently selected (Mouse Wheel or Q/E!)
+   */
+  adjustActiveDial(step) {
+    switch (this.activeDial) {
+      case 'zoom':
+        this.adjustZoom(step);
+        break;
+      case 'aperture':
+        // Scroll up = wider aperture (smaller f-number, creamier bokeh); scroll down = deeper DOF
+        this.stepAperture(-step);
+        break;
+      case 'shutter':
+        // Scroll up = faster shutter; scroll down = slower shutter
+        this.stepShutter(step);
+        break;
+      case 'focus':
+        this.adjustFocus(step * 0.85);
+        break;
+      case 'iso':
+        this.stepISO(step);
+        break;
+    }
   }
 
   stepAperture(delta) {
@@ -81,25 +129,22 @@ export class CameraSystem {
   }
 
   stepShutter(delta) {
-    // delta > 0 = faster shutter (lower index)
+    // delta > 0 = faster shutter (lower index). Stays in Smart AUTO-ISO unless user toggled Pro Manual!
     this.shutterIndex = THREE.MathUtils.clamp(this.shutterIndex - delta, 0, SHUTTER_DENOMS.length - 1);
-    if (this.mode === 'A') this.mode = 'M';
   }
 
   stepISO(delta) {
     this.isoIndex = THREE.MathUtils.clamp(this.isoIndex + delta, 0, ISO_VALUES.length - 1);
-    if (this.mode === 'A') this.mode = 'M';
+    if (this.mode !== 'M') this.mode = 'M';
   }
 
   adjustZoom(deltaSteps) {
-    // Logarithmic zoom feel so 28->50 feels as smooth as 200->400
-    const factor = Math.pow(1.14, deltaSteps);
+    const factor = Math.pow(1.15, deltaSteps);
     this.targetFocalLength = THREE.MathUtils.clamp(this.targetFocalLength * factor, 28, 400);
   }
 
-  adjustFocus(deltaMeters) {
-    // Scale adjustment step smoothly with current focus distance (fine near macro, faster far away)
-    const scaled = deltaMeters * Math.max(0.25, this.targetFocusDistance * 0.14);
+  adjustFocus(deltaSteps) {
+    const scaled = deltaSteps * Math.max(0.32, this.targetFocusDistance * 0.14);
     this.targetFocusDistance = THREE.MathUtils.clamp(this.targetFocusDistance + scaled, 0.8, 75.0);
     this.focusMode = 'MF';
     this.afState = 'idle';
@@ -108,27 +153,22 @@ export class CameraSystem {
   setFocusDistanceDirect(meters, fromAF = false, targetName = null) {
     this.targetFocusDistance = THREE.MathUtils.clamp(meters, 0.8, 75.0);
     if (fromAF) {
+      this.focusMode = 'AF-S';
       this.afState = 'locked';
-      this.afLockTimer = 1.6;
+      this.afLockTimer = 1.8;
       this.afTargetName = targetName;
     }
   }
 
   toggleMode() {
-    this.mode = this.mode === 'A' ? 'M' : 'A';
+    this.mode = this.mode === 'AUTO' ? 'M' : 'AUTO';
+    if (this.mode === 'AUTO' && this.activeDial === 'iso') {
+      this.activeDial = 'zoom';
+    }
     return this.mode;
   }
 
-  toggleFocusMode() {
-    this.focusMode = this.focusMode === 'AF-S' ? 'MF' : 'AF-S';
-    return this.focusMode;
-  }
-
-  /**
-   * Computes realistic ambient scene Exposure Value (EV100) from lighting & weather
-   */
   computeSceneEV({ nightMix, sunElevation, cloudCover, isFlashActive = false }) {
-    // Daylight midday ~13.8 EV, Golden/Dawn ~10.6 EV, Moonlit night ~4.8 EV
     const elevT = THREE.MathUtils.clamp((sunElevation - 10) / 48, 0, 1);
     const dayEV = THREE.MathUtils.lerp(10.2, 13.8, elevT) - cloudCover * 1.3;
     const nightEV = 4.9 - cloudCover * 0.6;
@@ -139,39 +179,27 @@ export class CameraSystem {
     return ev;
   }
 
-  /**
-   * Thin-lens Depth-of-Field range around current focusDistance
-   */
   getDofMetrics() {
-    const f = this.focalLength / 1000; // meters
+    const f = this.focalLength / 1000;
     const N = this.fStop;
-    const coc = 0.00003; // 30um 35mm circle of confusion
-    const H = (f * f) / (N * coc) + f; // hyperfocal distance in meters
+    const coc = 0.00003;
+    const H = (f * f) / (N * coc) + f;
     const s = this.focusDistance;
 
     const near = (H * s) / (H + (s - f));
     const far = s < H ? (H * s) / Math.max(0.05, H - (s - f)) : Infinity;
     const totalSpan = Number.isFinite(far) ? Math.max(0.12, far - near) : Infinity;
-
-    // Shader aperture blur radius factor (stronger at wide aperture + long telephoto)
     const bokehFactor = ((this.focalLength / 55) / this.fStop) * 1.45 * this.dofStrength;
 
     return { near, far, totalSpan, hyperfocal: H, bokehFactor };
   }
 
-  /**
-   * Computes how much sensor grain high ISO introduces (0 at ISO 100..400, ramps smoothly up to ISO 12800)
-   */
   getIsoGrain() {
     if (this.iso <= 400) return 0.008;
-    const stopsAbove400 = Math.log2(this.iso / 400); // 1..5
-    return THREE.MathUtils.clamp(0.015 + stopsAbove400 * 0.024, 0, 0.16);
+    const stopsAbove400 = Math.log2(this.iso / 400);
+    return THREE.MathUtils.clamp(0.014 + stopsAbove400 * 0.023, 0, 0.15);
   }
 
-  /**
-   * Minimum safe handheld shutter denominator based on the 1 / focal-length reciprocity rule
-   * Crouching or prone bracing lowers required shutter speed!
-   */
   getSafeHandheldShutterDenom(posture = 'stand') {
     const postureMult = posture === 'prone' ? 0.38 : posture === 'crouch' ? 0.62 : 1.0;
     const braceMult = this.isBracing && this.breathStamina > 0.08 ? 0.45 : 1.0;
@@ -189,11 +217,9 @@ export class CameraSystem {
       }
     }
 
-    // Smooth optical zoom & focus ring motor
     this.focalLength = THREE.MathUtils.lerp(this.focalLength, this.targetFocalLength, Math.min(1, dt * 11));
     this.focusDistance = THREE.MathUtils.lerp(this.focusDistance, this.targetFocusDistance, Math.min(1, dt * 12));
 
-    // Breath-hold bracing stamina
     if (this.isAiming && this.isBracing && this.breathStamina > 0) {
       this.breathStamina = Math.max(0, this.breathStamina - dt * 0.24);
       if (this.breathStamina <= 0.01) this.isBracing = false;
@@ -201,7 +227,6 @@ export class CameraSystem {
       this.breathStamina = Math.min(1, this.breathStamina + dt * 0.18);
     }
 
-    // Compute scene EV
     this.sceneEV = this.computeSceneEV({
       nightMix,
       sunElevation,
@@ -209,40 +234,26 @@ export class CameraSystem {
       isFlashActive: this.flashEnabled && this.strobeIntensity > 0.1,
     });
 
-    // In Aperture Priority ('A'), automatically choose shutter & ISO to keep exposure near 0 EV
-    if (this.mode === 'A') {
+    // Smart AUTO-ISO mode: User keeps total hands-on control of Aperture AND Shutter,
+    // while ISO smoothly floats (100..12800) to maintain natural exposure near 0 EV!
+    if (this.mode === 'AUTO') {
       const N = this.fStop;
-      const safeShutter = this.getSafeHandheldShutterDenom(posture);
-      // Target: log2(N^2 * shutter) - log2(ISO/100) ≈ sceneEV
-      // Try ISO 100..6400 to keep shutter >= safeShutter where possible
-      let bestShutterIdx = this.shutterIndex;
+      const sd = this.shutterDenom;
       let bestIsoIdx = 0;
       let bestErr = Infinity;
-
       for (let ii = 0; ii < ISO_VALUES.length; ii++) {
         const iso = ISO_VALUES[ii];
-        const idealShutter = (Math.pow(2, this.sceneEV) * (iso / 100)) / (N * N);
-        // Find closest shutter speed
-        for (let si = 0; si < SHUTTER_DENOMS.length; si++) {
-          const sd = SHUTTER_DENOMS[si];
-          const camEV = Math.log2(N * N * sd) - Math.log2(iso / 100);
-          const evErr = Math.abs(this.sceneEV - camEV);
-          const shakePenalty = sd < safeShutter ? (safeShutter - sd) / safeShutter * 1.4 : 0;
-          const isoPenalty = ii * 0.16;
-          const cost = evErr * 2.2 + shakePenalty + isoPenalty;
-          if (cost < bestErr) {
-            bestErr = cost;
-            bestShutterIdx = si;
-            bestIsoIdx = ii;
-          }
+        const camEV = Math.log2(N * N * sd) - Math.log2(iso / 100);
+        const err = Math.abs(this.sceneEV - camEV);
+        if (err < bestErr) {
+          bestErr = err;
+          bestIsoIdx = ii;
         }
       }
-      this.shutterIndex = bestShutterIdx;
       this.isoIndex = bestIsoIdx;
     }
 
     const camEV = Math.log2(this.fStop * this.fStop * this.shutterDenom) - Math.log2(this.iso / 100);
-    // Positive exposureDeltaEV = image is BRIGHTER (overexposed), Negative = DARKER (underexposed)
     this.exposureDeltaEV = THREE.MathUtils.clamp(this.sceneEV - camEV, -4.0, 4.0);
 
     // Handheld telephoto breathing & micro-sway
@@ -251,12 +262,11 @@ export class CameraSystem {
     const postureMult = posture === 'prone' ? 0.25 : posture === 'crouch' ? 0.55 : 1.0;
     const braceMult = this.isBracing ? 0.2 : 1.0;
     const moveMult = 1.0 + Math.min(2.2, playerSpeed * 0.75);
-    const amp = (this.isAiming ? 0.0012 : 0) * zoomScale * postureMult * braceMult * moveMult;
+    const amp = (this.isAiming ? 0.0011 : 0) * zoomScale * postureMult * braceMult * moveMult;
 
     this.swayX = (Math.sin(this.swayPhase * 1.15) * 0.7 + Math.cos(this.swayPhase * 2.4) * 0.3) * amp;
     this.swayY = (Math.cos(this.swayPhase * 0.92) * 0.75 + Math.sin(this.swayPhase * 1.95) * 0.25) * amp;
 
-    // Effective handheld shake blur factor (0 = tack sharp, 1 = noticeable motion blur)
     const safeDenom = this.getSafeHandheldShutterDenom(posture);
     const shutterRatio = safeDenom / this.shutterDenom;
     const motionFactor = playerSpeed * 0.35;

@@ -675,7 +675,8 @@ export class WildlifeManager {
         rig.wings[1].rotation.z = -flap;
         rig.bodyPivot.rotation.x = -0.18;
       } else {
-        const restZ = id === 'heron' ? -1.18 : id === 'owl' ? -1.35 : -0.35;
+        // Fold wings neatly downward against flanks (matches animalMeshes.js side * -rest sign!)
+        const restZ = id === 'heron' ? 1.18 : id === 'owl' ? 1.32 : 1.05;
         rig.wings[0].rotation.z = THREE.MathUtils.lerp(rig.wings[0].rotation.z, restZ, dt * 8);
         rig.wings[1].rotation.z = THREE.MathUtils.lerp(rig.wings[1].rotation.z, -restZ, dt * 8);
         if (id === 'heron') {
@@ -693,8 +694,10 @@ export class WildlifeManager {
         } else if (id === 'robin') {
           if (speed > 0.1) {
             a.animPhase += dt * 12;
-            rig.bodyPivot.position.y = 0.11 + Math.abs(Math.sin(a.animPhase)) * 0.07;
+            rig.bodyPivot.position.y = 0.145 + Math.abs(Math.sin(a.animPhase)) * 0.07;
+            rig.bodyPivot.rotation.x = 0.05;
           } else {
+            rig.bodyPivot.position.y = THREE.MathUtils.lerp(rig.bodyPivot.position.y, 0.145, dt * 10);
             rig.bodyPivot.rotation.x = Math.pow(Math.max(0, Math.sin(elapsed * 3.1 + a.animPhase)), 6) * 0.52;
           }
         }
