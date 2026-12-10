@@ -11,6 +11,7 @@ import {
 } from './world/terrain.js';
 import { createForestWorld } from './world/forest.js';
 import { createRainWeatherSystem } from './effects/rain.js';
+import { createChiaroscuroAtmosphere } from './effects/atmosphereFX.js';
 import { CameraOpticsRenderer } from './effects/cameraOptics.js';
 import { CameraSystem } from './camera/cameraSystem.js';
 import { evaluatePhotograph } from './camera/photoEvaluator.js';
@@ -162,6 +163,7 @@ const windUniforms = {
 };
 
 const world = createForestWorld(scene, windUniforms);
+const chiaroscuroFX = createChiaroscuroAtmosphere(scene);
 const rainWeather = createRainWeatherSystem(scene, getTerrainHeight, {
   onBloomStart: () => {
     showToast('🌦 Rain cleared—check mossy stream banks for Fire Salamanders!');
@@ -239,19 +241,19 @@ const envState = {
 };
 
 const sunDirVec = new THREE.Vector3();
-const _cWarmSun = new THREE.Color(0xffb86b);
-const _cMidSun = new THREE.Color(0xfff4d6);
-const _cMoon = new THREE.Color(0xc4deff);
+const _cWarmSun = new THREE.Color(0xffaa4c);
+const _cMidSun = new THREE.Color(0xffecc0);
+const _cMoon = new THREE.Color(0x9ec8ff);
 const _cDaySun = new THREE.Color();
 const _cDayTop = new THREE.Color();
 const _cDayHoriz = new THREE.Color();
 const _cDayFog = new THREE.Color();
-const _cNightTop = new THREE.Color(0x14284c);
-const _cNightHoriz = new THREE.Color(0x385985);
-const _cNightFog = new THREE.Color(0x243c59);
-const _cCloudSky = new THREE.Color(0x52646c);
-const _cCloudHoriz = new THREE.Color(0x7c8c8a);
-const _cCloudFog = new THREE.Color(0x6c7e7b);
+const _cNightTop = new THREE.Color(0x061021);
+const _cNightHoriz = new THREE.Color(0x13283f);
+const _cNightFog = new THREE.Color(0x0d1d2e);
+const _cCloudSky = new THREE.Color(0x1f2d30);
+const _cCloudHoriz = new THREE.Color(0x364746);
+const _cCloudFog = new THREE.Color(0x273836);
 const _cTmp = new THREE.Color();
 
 function updateAtmosphere() {
@@ -265,31 +267,34 @@ function updateAtmosphere() {
   skyUniforms.uSunDir.value.copy(sunDirVec);
   skyUniforms.uNightMix.value = nMix;
 
+  // Dramatic Chiaroscuro Palette: velvety emerald-teal shadows & piercing amber/moonlight shafts
   const warmT = 1 - THREE.MathUtils.clamp((envState.elevation - 14) / 38, 0, 1);
   _cDaySun.copy(_cMidSun).lerp(_cWarmSun, warmT);
-  _cDayTop.set(0x3f78a8).lerp(_cTmp.set(0x4b5f82), warmT * 0.75);
-  _cDayHoriz.set(0xcde2c3).lerp(_cTmp.set(0xecc298), warmT * 0.8);
-  _cDayFog.set(0x88a484).lerp(_cTmp.set(0xa69474), warmT * 0.72);
+  _cDayTop.set(0x16323d).lerp(_cTmp.set(0x21293c), warmT * 0.8);
+  _cDayHoriz.set(0x4f7566).lerp(_cTmp.set(0x996b47), warmT * 0.85);
+  _cDayFog.set(0x1e382e).lerp(_cTmp.set(0x3b3024), warmT * 0.72);
 
   const cloud = rainWeather.state.cloudCover;
 
+  // Piercing directional light vs deep low ambient fill for high-contrast chiaroscuro!
   sunLight.color.copy(_cDaySun).lerp(_cMoon, nMix);
-  sunLight.intensity = THREE.MathUtils.lerp(THREE.MathUtils.lerp(3.85, 3.15, warmT), 2.55, nMix) * (1 - cloud * 0.42);
+  sunLight.intensity = THREE.MathUtils.lerp(THREE.MathUtils.lerp(4.6, 4.1, warmT), 2.85, nMix) * (1 - cloud * 0.42);
 
   skyUniforms.uSunColor.value.copy(_cDaySun).lerp(_cMoon, nMix);
-  skyUniforms.uTopColor.value.copy(_cDayTop).lerp(_cNightTop, nMix).lerp(_cCloudSky, cloud * 0.55);
-  skyUniforms.uHorizonColor.value.copy(_cDayHoriz).lerp(_cNightHoriz, nMix).lerp(_cCloudHoriz, cloud * 0.6);
+  skyUniforms.uTopColor.value.copy(_cDayTop).lerp(_cNightTop, nMix).lerp(_cCloudSky, cloud * 0.58);
+  skyUniforms.uHorizonColor.value.copy(_cDayHoriz).lerp(_cNightHoriz, nMix).lerp(_cCloudHoriz, cloud * 0.62);
 
   scene.fog.color.copy(_cDayFog).lerp(_cNightFog, nMix).lerp(_cCloudFog, cloud * 0.55);
-  scene.fog.density = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.0155, 0.02, warmT), 0.0145, nMix) + cloud * 0.0055;
+  scene.fog.density = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.0185, 0.0235, warmT), 0.0195, nMix) + cloud * 0.006;
 
-  hemiLight.color.set(0xaad2ec).lerp(_cTmp.set(0x74a0db), nMix);
-  hemiLight.groundColor.set(0x3b4e2b).lerp(_cTmp.set(0x2d4c3b), nMix);
-  hemiLight.intensity = THREE.MathUtils.lerp(0.85, 1.25, nMix);
+  hemiLight.color.set(0x4c7c7e).lerp(_cTmp.set(0x3b6399), nMix);
+  hemiLight.groundColor.set(0x0c1a12).lerp(_cTmp.set(0x0b171d), nMix);
+  hemiLight.intensity = THREE.MathUtils.lerp(0.52, 0.68, nMix);
 
-  bounceLight.intensity = THREE.MathUtils.lerp(1.1, 0.85, nMix) * (1 - cloud * 0.25);
-  nightFillLight.intensity = 0.65 * THREE.MathUtils.smoothstep(nMix, 0.35, 0.95);
-  ffUniforms.uVisibility.value = THREE.MathUtils.smoothstep(nMix, 0.2, 0.85) + (warmT > 0.7 && envState.dayPhase > 0.45 ? 0.3 : 0);
+  bounceLight.color.set(0x7ca66c).lerp(_cTmp.set(0x4b7899), nMix);
+  bounceLight.intensity = THREE.MathUtils.lerp(0.65, 0.52, nMix) * (1 - cloud * 0.25);
+  nightFillLight.intensity = 0.58 * THREE.MathUtils.smoothstep(nMix, 0.35, 0.95);
+  ffUniforms.uVisibility.value = THREE.MathUtils.smoothstep(nMix, 0.15, 0.85) + (warmT > 0.65 ? 0.38 : 0.12);
 }
 
 function applyDayPhaseToSun() {
@@ -480,6 +485,7 @@ function captureAndGradePhoto() {
     vignette: THREE.MathUtils.lerp(0.36, 0.14, (cameraSystem.fStop - 1.4) / 20),
     focusPeaking: false,
     flash: cameraSystem.flashEnabled ? 0.9 : 0,
+    nightMix: envState.nightMix,
     time: performance.now() * 0.001,
   };
 
@@ -1193,6 +1199,14 @@ function animate() {
   ffUniforms.uTime.value = elapsed;
   ffUniforms.uPlayerPos.value.copy(camera.position);
 
+  const warmT = 1 - THREE.MathUtils.clamp((envState.elevation - 14) / 38, 0, 1);
+  chiaroscuroFX.update(elapsed, camera.position, sunDirVec, {
+    nightMix: envState.nightMix,
+    warmT,
+    cloudCover: rainWeather.state.cloudCover,
+    wetness: rainWeather.state.wetness,
+  });
+
   world.streamSystem.updateUniforms(
     elapsed,
     sunDirVec,
@@ -1225,7 +1239,7 @@ function animate() {
     }
   }
 
-  // 8. Render Scene (Direct when walking, Optical Bokeh/Exposure/Grain Post-Process when aiming!)
+  // 8. Render Scene (Chiaroscuro HDR Post-Process always active; full Bokeh/EV/Grain engaged while aiming!)
   const dof = cameraSystem.getDofMetrics();
   opticsRenderer.render(scene, camera, {
     active: cameraSystem.isAiming && gameState === 'playing',
@@ -1234,9 +1248,10 @@ function animate() {
     exposureEV: cameraSystem.exposureDeltaEV,
     isoGrain: cameraSystem.getIsoGrain(),
     motionBlur: cameraSystem.currentShakeLevel,
-    vignette: THREE.MathUtils.lerp(0.36, 0.14, (cameraSystem.fStop - 1.4) / 20),
+    vignette: THREE.MathUtils.lerp(0.38, 0.16, (cameraSystem.fStop - 1.4) / 20),
     focusPeaking: cameraSystem.focusPeaking,
     flash: cameraSystem.strobeIntensity,
+    nightMix: envState.nightMix,
     time: elapsed,
   });
 }

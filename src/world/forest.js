@@ -365,31 +365,31 @@ export function createForestWorld(scene, windUniforms) {
   scene.add(worldGroup);
 
   const oakPalette = [
-    new THREE.Color(0x365f24),
-    new THREE.Color(0x4b7c2d),
-    new THREE.Color(0x639634),
-    new THREE.Color(0x7eb13d),
-    new THREE.Color(0x9bc449),
+    new THREE.Color(0x0f2416),
+    new THREE.Color(0x183821),
+    new THREE.Color(0x234d2c),
+    new THREE.Color(0x356838),
+    new THREE.Color(0x528244),
   ];
   const birchPalette = [
-    new THREE.Color(0x528430),
-    new THREE.Color(0x72a63b),
-    new THREE.Color(0x93be46),
-    new THREE.Color(0xb6d455),
-    new THREE.Color(0xd2e16c),
+    new THREE.Color(0x1f3d24),
+    new THREE.Color(0x325930),
+    new THREE.Color(0x4c783b),
+    new THREE.Color(0x749949),
+    new THREE.Color(0xa6ba62),
   ];
 
-  const mossBright = new THREE.Color(0x5c8037);
-  const mossDeep = new THREE.Color(0x2f4820);
-  const pathEarth = new THREE.Color(0x6d583d);
-  const leafLitter = new THREE.Color(0x5d5633);
-  const birchFloor = new THREE.Color(0x6c7c39);
-  const streamBedCol = new THREE.Color(0x3a463c);
-  const streamBankMoss = new THREE.Color(0x3d6d2b);
+  const mossBright = new THREE.Color(0x2d4d27);
+  const mossDeep = new THREE.Color(0x0f1f14);
+  const pathEarth = new THREE.Color(0x3a2e22);
+  const leafLitter = new THREE.Color(0x2e2a1a);
+  const birchFloor = new THREE.Color(0x2e4225);
+  const streamBedCol = new THREE.Color(0x141d1b);
+  const streamBankMoss = new THREE.Color(0x1a4222);
 
-  const oakBarkColor = new THREE.Color(0x5e4936);
-  const darkOakBarkColor = new THREE.Color(0x48382a);
-  const mossRootTint = new THREE.Color(0x4a5f32);
+  const oakBarkColor = new THREE.Color(0x342820);
+  const darkOakBarkColor = new THREE.Color(0x231b16);
+  const mossRootTint = new THREE.Color(0x1f3820);
 
   const dummy = new THREE.Object3D();
   const tmpCol = new THREE.Color();
@@ -566,9 +566,10 @@ export function createForestWorld(scene, windUniforms) {
       const leanX = (cRand() - 0.5) * (isBirch ? 0.85 : 1.3);
       const leanZ = (cRand() - 0.5) * (isBirch ? 0.85 : 1.3);
 
+      // Pale luminous Silver Birch trunks stand out starkly against dark emerald oak shadows!
       const barkCol = isBirch
-        ? new THREE.Color(0xf6f4ee).offsetHSL(0, 0, (cRand() - 0.5) * 0.04)
-        : (cRand() > 0.5 ? oakBarkColor : darkOakBarkColor).clone().offsetHSL(0, 0, (cRand() - 0.5) * 0.06);
+        ? new THREE.Color(0xe6eae4).offsetHSL(0, 0, (cRand() - 0.5) * 0.04)
+        : (cRand() > 0.5 ? oakBarkColor : darkOakBarkColor).clone().offsetHSL(0, 0, (cRand() - 0.5) * 0.05);
 
       const trunkGeo = buildCurvedTrunkPart(wx, wy, wz, height, rBot, rTop, leanX, leanZ, barkCol);
       if (isBirch) birchParts.push({ geo: trunkGeo });
@@ -781,7 +782,7 @@ export function createForestWorld(scene, windUniforms) {
         dummy.scale.setScalar(f.s);
         dummy.updateMatrix();
         fernMesh.setMatrixAt(i, dummy.matrix);
-        fernMesh.setColorAt(i, tmpCol.setRGB(0.75 * f.shade, 0.96 * f.shade, 0.62 * f.shade));
+        fernMesh.setColorAt(i, tmpCol.setRGB(0.36 * f.shade, 0.62 * f.shade, 0.34 * f.shade));
       }
       fernMesh.instanceMatrix.needsUpdate = true;
       if (fernMesh.instanceColor) fernMesh.instanceColor.needsUpdate = true;
@@ -808,7 +809,7 @@ export function createForestWorld(scene, windUniforms) {
       dummy.updateMatrix();
       grassMesh.setMatrixAt(gCount, dummy.matrix);
 
-      tmpCol.setHSL(0.24 + (cRand() - 0.5) * 0.06, 0.44 + cRand() * 0.18, 0.26 + cRand() * 0.16);
+      tmpCol.setHSL(0.31 + (cRand() - 0.5) * 0.06, 0.38 + cRand() * 0.16, 0.13 + cRand() * 0.1);
       grassMesh.setColorAt(gCount, tmpCol);
       gCount++;
     }

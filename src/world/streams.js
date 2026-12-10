@@ -75,15 +75,15 @@ export function createStreamSystem() {
         vec3 L = normalize(uSunDir);
         vec3 H = normalize(L + V);
 
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
-        float spec = pow(max(dot(N, H), 0.0), 72.0) * (1.15 - uNightMix * 0.35);
-        float glint = pow(max(dot(N, H), 0.0), 18.0) * 0.22;
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.8);
+        float spec = pow(max(dot(N, H), 0.0), 96.0) * (1.75 - uNightMix * 0.15);
+        float glint = pow(max(dot(N, H), 0.0), 22.0) * 0.34;
 
-        // Clear mossy-jade creek tint in daylight, deep silver-indigo at night
-        vec3 deepDay = vec3(0.11, 0.25, 0.22);
-        vec3 shallowDay = vec3(0.24, 0.39, 0.30);
-        vec3 deepNight = vec3(0.05, 0.11, 0.18);
-        vec3 shallowNight = vec3(0.11, 0.19, 0.27);
+        // Mirror-dark obsidian-emerald creek tint for dramatic chiaroscuro reflections
+        vec3 deepDay = vec3(0.03, 0.09, 0.09);
+        vec3 shallowDay = vec3(0.07, 0.17, 0.15);
+        vec3 deepNight = vec3(0.02, 0.05, 0.10);
+        vec3 shallowNight = vec3(0.05, 0.11, 0.17);
 
         vec3 waterBase = mix(
           mix(shallowDay, deepDay, smoothstep(0.15, 0.85, bankT)),
@@ -111,20 +111,20 @@ export function createStreamSystem() {
   });
 
   const cobbleMat = new THREE.MeshStandardMaterial({
-    color: 0x5c665f,
-    roughness: 0.42,
-    metalness: 0.04,
+    color: 0x333c39,
+    roughness: 0.28,
+    metalness: 0.08,
   });
 
   const stepStoneMat = new THREE.MeshStandardMaterial({
-    color: 0x767c72,
-    roughness: 0.55,
-    metalness: 0.02,
+    color: 0x454d47,
+    roughness: 0.42,
+    metalness: 0.05,
   });
 
   const reedMat = new THREE.MeshStandardMaterial({
-    color: 0x4b7433,
-    roughness: 0.8,
+    color: 0x264422,
+    roughness: 0.78,
     side: THREE.DoubleSide,
   });
 

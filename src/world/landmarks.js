@@ -13,35 +13,35 @@ import {
 // ---------------------------------------------------------------------------
 export function createLandmarkSystem({ barkMat, foliageMat, foliageDepthMat, leafGeo }) {
   const stoneMat = new THREE.MeshStandardMaterial({
-    color: 0x6f756b,
-    roughness: 0.9,
-    metalness: 0.02,
+    color: 0x464e4a,
+    roughness: 0.88,
+    metalness: 0.04,
   });
   const agedStoneMat = new THREE.MeshStandardMaterial({
-    color: 0x5c6359,
+    color: 0x303734,
     roughness: 0.94,
-    metalness: 0.02,
+    metalness: 0.04,
   });
   const mossCapMat = new THREE.MeshStandardMaterial({
-    color: 0x4b7433,
-    roughness: 0.95,
+    color: 0x244a22,
+    roughness: 0.92,
     metalness: 0.0,
   });
   const timberMat = new THREE.MeshStandardMaterial({
-    color: 0x6b4d33,
+    color: 0x433022,
     roughness: 0.88,
     metalness: 0.02,
   });
   const darkHollowMat = new THREE.MeshStandardMaterial({
-    color: 0x16120e,
+    color: 0x0b0a09,
     roughness: 0.98,
     metalness: 0.0,
   });
   const emberMat = new THREE.MeshStandardMaterial({
-    color: 0x402216,
-    emissive: 0xff5e1a,
-    emissiveIntensity: 1.15,
-    roughness: 0.85,
+    color: 0x451b0e,
+    emissive: 0xff6b22,
+    emissiveIntensity: 1.8,
+    roughness: 0.8,
   });
 
   function macroHash(mx, mz) {

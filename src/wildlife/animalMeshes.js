@@ -5,78 +5,113 @@ import * as THREE from 'three';
 // Each rig exposes: { root, bodyPivot, headPivot?, neckPivot?, tailPivot?,
 //   legs?, lowerLegs?, wings?, ears?, eyeTarget }
 // ---------------------------------------------------------------------------
-function makeMat(color, roughness = 0.84, metalness = 0.02) {
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness });
+// Custom Chiaroscuro Rim-Lighting Shader Injection:
+// Adds a soft warm/silvery grazing Fresnel rim highlight so every animal's silhouette
+// gleams dramatically against deep emerald woodland shadows & moonlight!
+function applyChiaroscuroRim(mat, rimHex = 0xe8d5a8, rimStrength = 0.42) {
+  const rimCol = new THREE.Color(rimHex);
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRimColor = { value: rimCol };
+    shader.uniforms.uRimStrength = { value: rimStrength };
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>\nuniform vec3 uRimColor;\nuniform float uRimStrength;`
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `float cRim = pow(1.0 - clamp(abs(dot(normalize(vNormal), normalize(vViewPosition))), 0.0, 1.0), 2.75);
+        gl_FragColor.rgb += uRimColor * cRim * uRimStrength;
+        #include <dithering_fragment>`
+      );
+  };
+  return mat;
+}
+
+function makeMat(color, roughness = 0.8, metalness = 0.03, rimHex = 0xebd7aa, rimStrength = 0.38) {
+  return applyChiaroscuroRim(new THREE.MeshStandardMaterial({ color, roughness, metalness }), rimHex, rimStrength);
 }
 
 const MATS = {
-  deerCoat: makeMat(0x9b6b40, 0.84),
-  deerCoatDark: makeMat(0x6d4729, 0.85),
-  deerBelly: makeMat(0xe5d8c0, 0.88),
-  deerSpot: makeMat(0xdac8a8, 0.86),
-  deerEarInner: makeMat(0xcfa897, 0.88),
-  deerHoof: makeMat(0x281e18, 0.52),
-  eye: new THREE.MeshStandardMaterial({ color: 0x14100d, roughness: 0.12, metalness: 0.14 }),
-  owlEye: new THREE.MeshStandardMaterial({ color: 0x1a120a, emissive: 0x3b2205, emissiveIntensity: 0.45, roughness: 0.1 }),
-  owlEyeRing: makeMat(0xd99b32, 0.45),
-  nose: new THREE.MeshStandardMaterial({ color: 0x201814, roughness: 0.24, metalness: 0.06 }),
-  deerTail: makeMat(0xf5f0e6, 0.88),
-  antler: makeMat(0xd2c3a8, 0.68),
-  antlerTip: makeMat(0xebe2cf, 0.58),
+  deerCoat: makeMat(0x9a6438, 0.8, 0.03, 0xffd794, 0.46),
+  deerCoatDark: makeMat(0x5e3b20, 0.82, 0.03, 0xe8b974, 0.38),
+  deerBelly: makeMat(0xe5d7be, 0.84, 0.02, 0xfff0cc, 0.42),
+  deerSpot: makeMat(0xe2cfa8, 0.82, 0.02, 0xfff0cc, 0.4),
+  deerEarInner: makeMat(0xcfa897, 0.85, 0.02, 0xffd6b8, 0.4),
+  deerHoof: makeMat(0x211914, 0.45, 0.08, 0xa8b8b0, 0.25),
+  // Subtle tapetum lucidum eye-shine so eyes stay expressive in chiaroscuro shadow & twilight!
+  eye: new THREE.MeshStandardMaterial({
+    color: 0x120e0b,
+    emissive: 0x453520,
+    emissiveIntensity: 0.48,
+    roughness: 0.08,
+    metalness: 0.22,
+  }),
+  owlEye: new THREE.MeshStandardMaterial({
+    color: 0x1a1106,
+    emissive: 0xffa629,
+    emissiveIntensity: 0.85,
+    roughness: 0.08,
+  }),
+  owlEyeRing: makeMat(0xf0ad38, 0.38, 0.05, 0xffe194, 0.55),
+  nose: new THREE.MeshStandardMaterial({ color: 0x1b1410, roughness: 0.18, metalness: 0.08 }),
+  deerTail: makeMat(0xf7f2e8, 0.82, 0.02, 0xffffff, 0.5),
+  antler: makeMat(0xd9caa9, 0.62, 0.04, 0xfff2cf, 0.55),
+  antlerTip: makeMat(0xf2e9d2, 0.52, 0.05, 0xffffff, 0.6),
 
-  foxCoat: makeMat(0xc85a24, 0.82),
-  foxWhite: makeMat(0xf2ece2, 0.86),
-  foxBlack: makeMat(0x231f1d, 0.78),
+  foxCoat: makeMat(0xd65b20, 0.78, 0.03, 0xffba66, 0.54),
+  foxWhite: makeMat(0xf4eee4, 0.82, 0.02, 0xffffff, 0.5),
+  foxBlack: makeMat(0x1b1817, 0.72, 0.05, 0x9fb5b0, 0.35),
 
-  rabbitCoat: makeMat(0x8e7c68, 0.9),
-  rabbitInnerEar: makeMat(0xcfa69c, 0.88),
-  rabbitTail: makeMat(0xf7f4ec, 0.92),
+  rabbitCoat: makeMat(0x8e7c68, 0.86, 0.02, 0xf2dfc0, 0.48),
+  rabbitInnerEar: makeMat(0xd4a498, 0.84, 0.02, 0xffd2c2, 0.44),
+  rabbitTail: makeMat(0xf9f6ef, 0.88, 0.02, 0xffffff, 0.55),
 
-  birdBack: makeMat(0x5b4c3f, 0.82),
-  birdRobin: makeMat(0xd6572c, 0.78),
-  birdBelly: makeMat(0xefe8d8, 0.84),
-  birdBeak: makeMat(0x2a241e, 0.65),
+  birdBack: makeMat(0x524438, 0.8, 0.03, 0xe8d5b0, 0.42),
+  birdRobin: makeMat(0xeb5a24, 0.72, 0.04, 0xffb370, 0.58),
+  birdBelly: makeMat(0xf0e9da, 0.82, 0.02, 0xffffff, 0.45),
+  birdBeak: makeMat(0x231e19, 0.58, 0.08, 0xc8c0b0, 0.3),
 
-  squirrelRed: makeMat(0xb64e1e, 0.86),
-  squirrelRedDark: makeMat(0x823412, 0.88),
-  squirrelBelly: makeMat(0xf0e6d4, 0.9),
-  squirrelPaw: makeMat(0x4a382b, 0.84),
+  squirrelRed: makeMat(0xc4501c, 0.82, 0.03, 0xffb76b, 0.52),
+  squirrelRedDark: makeMat(0x85320e, 0.84, 0.03, 0xe89c5a, 0.42),
+  squirrelBelly: makeMat(0xf2e8d6, 0.86, 0.02, 0xfff5e0, 0.48),
+  squirrelPaw: makeMat(0x453327, 0.8, 0.03, 0xd9c2a3, 0.3),
 
-  // New Wildlife Species Materials
-  kingfisherBlue: makeMat(0x1398be, 0.52, 0.12),
-  kingfisherTeal: makeMat(0x0d6f8b, 0.55, 0.1),
-  kingfisherOrange: makeMat(0xd96b27, 0.74),
-  kingfisherWhite: makeMat(0xf4efe6, 0.85),
+  // Jewel-toned riparian & nocturnal chiaroscuro wildlife materials
+  kingfisherBlue: makeMat(0x12b2dd, 0.42, 0.18, 0x7ef3ff, 0.68),
+  kingfisherTeal: makeMat(0x0c7f9e, 0.48, 0.14, 0x62e2ff, 0.56),
+  kingfisherOrange: makeMat(0xeb7022, 0.68, 0.04, 0xffbd75, 0.55),
+  kingfisherWhite: makeMat(0xf7f2ea, 0.8, 0.02, 0xffffff, 0.52),
 
-  heronSlate: makeMat(0x7c8a94, 0.84),
-  heronDark: makeMat(0x2e363c, 0.82),
-  heronWhite: makeMat(0xeaecef, 0.86),
-  heronBeak: makeMat(0xd8a838, 0.56),
-  heronLeg: makeMat(0x5c5b4c, 0.74),
+  heronSlate: makeMat(0x8799a6, 0.78, 0.04, 0xd8f0ff, 0.52),
+  heronDark: makeMat(0x252d33, 0.78, 0.05, 0x9ec4d6, 0.4),
+  heronWhite: makeMat(0xf0f2f5, 0.82, 0.02, 0xffffff, 0.55),
+  heronBeak: makeMat(0xe8b538, 0.48, 0.06, 0xffe796, 0.52),
+  heronLeg: makeMat(0x555446, 0.72, 0.04, 0xb8baa2, 0.3),
 
-  otterFur: makeMat(0x5a4231, 0.42, 0.08), // sleek wet coat
-  otterBelly: makeMat(0x9f8b75, 0.56, 0.04),
+  otterFur: makeMat(0x523b2b, 0.34, 0.12, 0xb5d8d6, 0.52), // sleek wet glistening coat
+  otterBelly: makeMat(0x9e8a74, 0.48, 0.06, 0xe8d9c4, 0.44),
 
-  owlBrown: makeMat(0x7b5c42, 0.88),
-  owlMottle: makeMat(0x4a3626, 0.9),
-  owlCream: makeMat(0xdfd3be, 0.9),
-  owlBeak: makeMat(0xc5a85d, 0.58),
+  owlBrown: makeMat(0x7c5c42, 0.84, 0.02, 0xcbe0ff, 0.52),
+  owlMottle: makeMat(0x453223, 0.88, 0.02, 0xa8c6eb, 0.44),
+  owlCream: makeMat(0xe8ddc8, 0.86, 0.02, 0xe8f2ff, 0.56),
+  owlBeak: makeMat(0xd4b45f, 0.52, 0.06, 0xfff0b5, 0.48),
 
-  badgerGrey: makeMat(0x6e7173, 0.88),
-  badgerBlack: makeMat(0x1e1f21, 0.84),
-  badgerWhite: makeMat(0xf0eee9, 0.88),
+  badgerGrey: makeMat(0x73787d, 0.84, 0.03, 0xd0e4f5, 0.52),
+  badgerBlack: makeMat(0x16181a, 0.8, 0.05, 0x9db8cc, 0.36),
+  badgerWhite: makeMat(0xf5f4f0, 0.84, 0.02, 0xffffff, 0.62),
 
-  hedgehogSpine: makeMat(0x5b4c3d, 0.92),
-  hedgehogTip: makeMat(0xb9a88e, 0.9),
-  hedgehogFace: makeMat(0x8b7764, 0.88),
+  hedgehogSpine: makeMat(0x5c4c3d, 0.88, 0.02, 0xc9dbef, 0.46),
+  hedgehogTip: makeMat(0xc8b89d, 0.84, 0.02, 0xfff2dc, 0.54),
+  hedgehogFace: makeMat(0x8e7966, 0.84, 0.02, 0xebd7c0, 0.44),
 
-  salamanderBlack: makeMat(0x161618, 0.22, 0.1), // glossy wet skin
+  salamanderBlack: makeMat(0x121316, 0.16, 0.14, 0x8cc9c4, 0.56), // glossy rain-slick skin
   salamanderGold: new THREE.MeshStandardMaterial({
-    color: 0xf5be1b,
-    emissive: 0x3b2900,
-    emissiveIntensity: 0.25,
-    roughness: 0.24,
-    metalness: 0.06,
+    color: 0xffc41a,
+    emissive: 0x9c6200,
+    emissiveIntensity: 0.58,
+    roughness: 0.18,
+    metalness: 0.08,
   }),
 };
 

@@ -9,11 +9,12 @@ export function mountUI() {
         <div class="title-emblem">
           <img src="/icon.svg" alt="Wildframe Aperture Emblem" width="84" height="84" />
         </div>
-        <p class="title-eyebrow">Woodland Field Photography</p>
+        <p class="title-eyebrow">Chiaroscuro Woodland Field Photography</p>
         <h1 class="game-title">Wildframe</h1>
         <p class="title-subtitle">
-          Stalk 13 woodland species across streams, birch groves, clearings &amp; moonlit ruins.
-          Master aperture, shutter speed, depth of field &amp; optical zoom to fill your field scrapbook.
+          Step beneath shadowed emerald canopies &amp; drifting mist. Stalk 13 woodland species across
+          obsidian brooks, silver birch groves &amp; moonlit ruins—mastering aperture, shutter speed,
+          depth of field &amp; optical zoom to curate your fine-art field gallery.
         </p>
 
         <div class="title-actions">
@@ -258,8 +259,8 @@ export function mountUI() {
       <div class="scrapbook-shell">
         <header class="scrapbook-header">
           <div class="scrapbook-title-group">
-            <span class="settings-eyebrow">Field Journal</span>
-            <h2>Wildlife Scrapbook</h2>
+            <span class="settings-eyebrow">Archival Monograph</span>
+            <h2>Wildlife Gallery &amp; Scrapbook</h2>
           </div>
           <div class="scrapbook-tabs">
             <button type="button" id="tab-album-btn" class="tab-btn active">Photo Album (<span id="album-count">0</span>)</button>
